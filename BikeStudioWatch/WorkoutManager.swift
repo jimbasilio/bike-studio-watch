@@ -1,0 +1,329 @@
+import Foundation
+import HealthKit
+import WatchKit
+
+struct RideSummary: Identifiable {
+    let id = UUID()
+    let durationSeconds: TimeInterval
+    let avgWatts: Int?
+    let maxWatts: Int?
+    let avgHeartRate: Int?
+    let distanceMiles: Double
+    let activeCalories: Int
+}
+
+@MainActor
+final class WorkoutManager: NSObject, ObservableObject {
+    static let shared = WorkoutManager(bleBridge: BikeBleBridge.shared)
+
+    @Published var isRunning: Bool = false
+    @Published var isPaused: Bool = false
+    @Published var isEnding: Bool = false
+    @Published var heartRateBpm: Int = 0
+    @Published var activeCalories: Double = 0
+    @Published var distanceMeters: Double = 0
+    @Published var elapsedSeconds: TimeInterval = 0
+    @Published var lastSummary: RideSummary? = nil
+    @Published var errorMessage: String? = nil
+
+    let bleBridge: BikeBleBridge
+
+    private let healthStore = HKHealthStore()
+    private var session: HKWorkoutSession?
+    private var builder: HKLiveWorkoutBuilder?
+    private var elapsedTimer: Timer?
+    private var lastSampleWriteAt: Date?
+    private var wattsSum: Double = 0
+    private var wattsCount: Int = 0
+    private var maxWattsSeen: Double = 0
+    private var hrSum: Int = 0
+    private var hrCount: Int = 0
+
+    init(bleBridge: BikeBleBridge) {
+        self.bleBridge = bleBridge
+        super.init()
+        bleBridge.onTelemetry = { [weak self] telemetry in
+            Task { @MainActor in
+                self?.recordBikeTelemetry(telemetry)
+            }
+        }
+    }
+
+    func requestAuthorization() async -> Bool {
+        guard HKHealthStore.isHealthDataAvailable() else {
+            errorMessage = "HealthKit unavailable"
+            return false
+        }
+        let shareTypes: Set<HKSampleType> = [
+            HKObjectType.workoutType(),
+            HKQuantityType(.heartRate),
+            HKQuantityType(.activeEnergyBurned),
+            HKQuantityType(.cyclingPower),
+            HKQuantityType(.cyclingCadence),
+            HKQuantityType(.cyclingSpeed),
+            HKQuantityType(.distanceCycling),
+        ]
+        let readTypes: Set<HKObjectType> = [
+            HKQuantityType(.heartRate),
+            HKQuantityType(.activeEnergyBurned),
+            HKQuantityType(.cyclingPower),
+            HKQuantityType(.cyclingCadence),
+            HKQuantityType(.cyclingSpeed),
+            HKQuantityType(.distanceCycling),
+        ]
+        do {
+            try await healthStore.requestAuthorization(toShare: shareTypes, read: readTypes)
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    func startRide() async {
+        guard !isRunning, !isEnding else { return }
+        errorMessage = nil
+        let authorized = await requestAuthorization()
+        guard authorized else { return }
+
+        let config = HKWorkoutConfiguration()
+        config.activityType = .cycling
+        config.locationType = .indoor
+
+        do {
+            let newSession = try HKWorkoutSession(healthStore: healthStore, configuration: config)
+            let newBuilder = newSession.associatedWorkoutBuilder()
+            newBuilder.dataSource = HKLiveWorkoutDataSource(healthStore: healthStore, workoutConfiguration: config)
+            newSession.delegate = self
+            newBuilder.delegate = self
+
+            session = newSession
+            builder = newBuilder
+            heartRateBpm = 0
+            activeCalories = 0
+            distanceMeters = 0
+            elapsedSeconds = 0
+            lastSampleWriteAt = nil
+            wattsSum = 0
+            wattsCount = 0
+            maxWattsSeen = 0
+            hrSum = 0
+            hrCount = 0
+            lastSummary = nil
+
+            let start = Date()
+            newSession.startActivity(with: start)
+            try await newBuilder.beginCollection(at: start)
+
+            isRunning = true
+            isPaused = false
+            bleBridge.isWorkoutActive = true
+            WKInterfaceDevice.current().play(.start)
+            if !bleBridge.isConnected {
+                bleBridge.retryScan()
+            }
+            bleBridge.startKeepalive()
+            startElapsedTimer()
+        } catch {
+            errorMessage = "Start failed: \(error.localizedDescription)"
+        }
+    }
+
+    func pause() {
+        guard let session, !isPaused else { return }
+        session.pause()
+        isPaused = true
+        WKInterfaceDevice.current().play(.click)
+    }
+
+    func resume() {
+        guard let session, isPaused else { return }
+        session.resume()
+        isPaused = false
+        WKInterfaceDevice.current().play(.start)
+    }
+
+    func togglePause() {
+        if isPaused {
+            resume()
+        } else {
+            pause()
+        }
+    }
+
+    func endRide(save: Bool) async {
+        guard !isEnding else { return }
+        isEnding = true
+        defer { isEnding = false }
+
+        elapsedTimer?.invalidate()
+        elapsedTimer = nil
+        bleBridge.isWorkoutActive = false
+        bleBridge.stopKeepalive()
+
+        let activeSession = session
+        let activeBuilder = builder
+        session = nil
+        builder = nil
+        isPaused = false
+
+        let finalDuration = activeBuilder?.elapsedTime ?? elapsedSeconds
+        let finalDistanceMiles = distanceMeters / 1609.344
+        let finalCalories = Int(activeCalories.rounded())
+        let finalAvgW = wattsCount > 0 ? Int((wattsSum / Double(wattsCount)).rounded()) : nil
+        let finalMaxW = wattsCount > 0 ? Int(maxWattsSeen.rounded()) : nil
+        let finalAvgHr = hrCount > 0 ? Int((Double(hrSum) / Double(hrCount)).rounded()) : nil
+
+        let endDate = Date()
+        activeSession?.stopActivity(with: endDate)
+        if let activeBuilder {
+            if save {
+                do {
+                    try await activeBuilder.endCollection(at: endDate)
+                    _ = try await activeBuilder.finishWorkout()
+                    lastSummary = RideSummary(
+                        durationSeconds: finalDuration,
+                        avgWatts: finalAvgW,
+                        maxWatts: finalMaxW,
+                        avgHeartRate: finalAvgHr,
+                        distanceMiles: finalDistanceMiles,
+                        activeCalories: finalCalories
+                    )
+                } catch {
+                    errorMessage = "Save failed: \(error.localizedDescription)"
+                }
+            } else {
+                activeBuilder.discardWorkout()
+            }
+        }
+        activeSession?.end()
+        WKInterfaceDevice.current().play(.stop)
+        isRunning = false
+    }
+
+    private func startElapsedTimer() {
+        elapsedTimer?.invalidate()
+        elapsedTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, let builder = self.builder else { return }
+                self.elapsedSeconds = builder.elapsedTime
+            }
+        }
+    }
+
+    private func recordBikeTelemetry(_ t: BikeTelemetry) {
+        guard isRunning, !isPaused, let builder else { return }
+        let now = Date()
+        if let last = lastSampleWriteAt, now.timeIntervalSince(last) < 0.9 {
+            return
+        }
+        let dt = lastSampleWriteAt.map { min(5.0, now.timeIntervalSince($0)) } ?? 1.0
+        let intervalStart = now.addingTimeInterval(-dt)
+        lastSampleWriteAt = now
+
+        var samples: [HKSample] = []
+        if t.watts >= 0 {
+            wattsSum += t.watts
+            wattsCount += 1
+            if t.watts > maxWattsSeen { maxWattsSeen = t.watts }
+            samples.append(HKQuantitySample(
+                type: HKQuantityType(.cyclingPower),
+                quantity: HKQuantity(unit: .watt(), doubleValue: t.watts),
+                start: intervalStart,
+                end: now
+            ))
+        }
+        if t.cadenceRpm >= 0 {
+            let rpmUnit = HKUnit.count().unitDivided(by: .minute())
+            samples.append(HKQuantitySample(
+                type: HKQuantityType(.cyclingCadence),
+                quantity: HKQuantity(unit: rpmUnit, doubleValue: t.cadenceRpm),
+                start: intervalStart,
+                end: now
+            ))
+        }
+        let speedMps = max(0, t.speedKmh / 3.6)
+        if speedMps > 0 {
+            let mpsUnit = HKUnit.meter().unitDivided(by: .second())
+            samples.append(HKQuantitySample(
+                type: HKQuantityType(.cyclingSpeed),
+                quantity: HKQuantity(unit: mpsUnit, doubleValue: speedMps),
+                start: intervalStart,
+                end: now
+            ))
+            let deltaMeters = speedMps * dt
+            distanceMeters += deltaMeters
+            samples.append(HKQuantitySample(
+                type: HKQuantityType(.distanceCycling),
+                quantity: HKQuantity(unit: .meter(), doubleValue: deltaMeters),
+                start: intervalStart,
+                end: now
+            ))
+        }
+        if !samples.isEmpty {
+            builder.add(samples) { _, _ in }
+        }
+    }
+}
+
+extension WorkoutManager: HKWorkoutSessionDelegate {
+    nonisolated func workoutSession(
+        _ workoutSession: HKWorkoutSession,
+        didChangeTo toState: HKWorkoutSessionState,
+        from fromState: HKWorkoutSessionState,
+        date: Date
+    ) {
+        Task { @MainActor in
+            self.isPaused = (toState == .paused)
+        }
+    }
+
+    nonisolated func workoutSession(_ workoutSession: HKWorkoutSession, didGenerate event: HKWorkoutEvent) {
+        if event.type == .pauseOrResumeRequest {
+            Task { @MainActor in
+                self.togglePause()
+            }
+        }
+    }
+
+    nonisolated func workoutSession(_ workoutSession: HKWorkoutSession, didFailWithError error: Error) {
+        Task { @MainActor in
+            self.errorMessage = error.localizedDescription
+        }
+    }
+}
+
+extension WorkoutManager: HKLiveWorkoutBuilderDelegate {
+    nonisolated func workoutBuilderDidCollectEvent(_ workoutBuilder: HKLiveWorkoutBuilder) {}
+
+    nonisolated func workoutBuilder(
+        _ workoutBuilder: HKLiveWorkoutBuilder,
+        didCollectDataOf collectedTypes: Set<HKSampleType>
+    ) {
+        for type in collectedTypes {
+            guard let quantityType = type as? HKQuantityType else { continue }
+            let stats = workoutBuilder.statistics(for: quantityType)
+            Task { @MainActor in
+                switch quantityType {
+                case HKQuantityType(.heartRate):
+                    let bpmUnit = HKUnit.count().unitDivided(by: .minute())
+                    if let val = stats?.mostRecentQuantity()?.doubleValue(for: bpmUnit) {
+                        let bpm = Int(val.rounded())
+                        self.heartRateBpm = bpm
+                        if bpm > 0 {
+                            self.hrSum += bpm
+                            self.hrCount += 1
+                        }
+                        self.bleBridge.sendHeartRate(bpm)
+                    }
+                case HKQuantityType(.activeEnergyBurned):
+                    if let val = stats?.sumQuantity()?.doubleValue(for: .kilocalorie()) {
+                        self.activeCalories = val
+                    }
+                default:
+                    break
+                }
+            }
+        }
+    }
+}
