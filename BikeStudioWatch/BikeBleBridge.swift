@@ -23,6 +23,7 @@ final class BikeBleBridge: NSObject, ObservableObject {
     private static let savedBikeIDKey = "bikestudiowatch.savedBikeUUID"
     private static let savedBikeNameKey = "bikestudiowatch.savedBikeName"
     static let idleScanTimeoutSeconds: TimeInterval = 30.0
+    static let idleConnectedTimeoutSeconds: TimeInterval = 300.0
     var scanDuration: Int { Int(Self.idleScanTimeoutSeconds) }
 
     @Published var statusText: String = "Starting Bluetooth…"
@@ -42,7 +43,10 @@ final class BikeBleBridge: NSObject, ObservableObject {
         didSet {
             if isWorkoutActive {
                 stopScanCountdown()
+                stopIdleConnectedTimeout()
                 scanTimedOut = false
+            } else if isConnected {
+                scheduleIdleConnectedTimeoutIfNeeded()
             }
         }
     }
@@ -57,6 +61,9 @@ final class BikeBleBridge: NSObject, ObservableObject {
     private var keepaliveTimer: Timer?
     private var linkWatchdogTimer: Timer?
     private var scanTimeoutTimer: Timer?
+    private var scanDeadline: Date?
+    private var idleConnectedTimer: Timer?
+    private var idleConnectedDeadline: Date?
     private var nameFallbackWorkItem: DispatchWorkItem?
     private var connectTimeoutWorkItem: DispatchWorkItem?
     private var lastPacketAt: Date?
@@ -128,6 +135,7 @@ final class BikeBleBridge: NSObject, ObservableObject {
         idlePaused = true
         stopScanning()
         stopScanCountdown()
+        stopIdleConnectedTimeout()
         if let active = peripheral {
             central.cancelPeripheralConnection(active)
         }
@@ -136,8 +144,9 @@ final class BikeBleBridge: NSObject, ObservableObject {
     }
 
     func resumeIfNeeded() {
+        refreshScanCountdown()
         guard central.state == .poweredOn else { return }
-        if idlePaused || (!isConnected && !isScanning) {
+        if idlePaused || (!isConnected && !isScanning && !scanTimedOut) {
             idlePaused = false
             scanTimedOut = false
             if let active = peripheral, !isConnected {
@@ -145,6 +154,8 @@ final class BikeBleBridge: NSObject, ObservableObject {
                 resetConnection(rescan: false)
             }
             startScanning()
+        } else if isConnected && !isWorkoutActive {
+            scheduleIdleConnectedTimeoutIfNeeded()
         }
     }
 
@@ -217,31 +228,64 @@ final class BikeBleBridge: NSObject, ObservableObject {
     private func stopScanCountdown() {
         scanTimeoutTimer?.invalidate()
         scanTimeoutTimer = nil
+        scanDeadline = nil
         scanSecondsRemaining = 0
     }
 
     private func scheduleIdleTimeoutIfNeeded() {
         stopScanCountdown()
         guard !isWorkoutActive else { return }
+        scanDeadline = Date().addingTimeInterval(Self.idleScanTimeoutSeconds)
         scanSecondsRemaining = Int(Self.idleScanTimeoutSeconds)
         scanTimeoutTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            guard let self else { return }
-            if self.isWorkoutActive || self.isConnected {
-                self.stopScanCountdown()
-                return
+            self?.refreshScanCountdown()
+        }
+    }
+
+    private func refreshScanCountdown() {
+        guard let deadline = scanDeadline else { return }
+        if isWorkoutActive || isConnected {
+            stopScanCountdown()
+            return
+        }
+        let remaining = Int(ceil(deadline.timeIntervalSinceNow))
+        if remaining > 0 {
+            scanSecondsRemaining = remaining
+        } else {
+            stopScanCountdown()
+            stopScanning()
+            if let pending = peripheral {
+                central.cancelPeripheralConnection(pending)
+                peripheral = nil
             }
-            if self.scanSecondsRemaining > 1 {
-                self.scanSecondsRemaining -= 1
-            } else {
-                self.stopScanCountdown()
-                self.stopScanning()
-                if let pending = self.peripheral {
-                    self.central.cancelPeripheralConnection(pending)
-                    self.peripheral = nil
-                }
-                self.scanTimedOut = true
-                self.statusText = "Bike not found"
-            }
+            scanTimedOut = true
+            statusText = "Bike not found"
+        }
+    }
+
+    private func stopIdleConnectedTimeout() {
+        idleConnectedTimer?.invalidate()
+        idleConnectedTimer = nil
+        idleConnectedDeadline = nil
+    }
+
+    private func scheduleIdleConnectedTimeoutIfNeeded() {
+        stopIdleConnectedTimeout()
+        guard !isWorkoutActive, isConnected else { return }
+        idleConnectedDeadline = Date().addingTimeInterval(Self.idleConnectedTimeoutSeconds)
+        idleConnectedTimer = Timer.scheduledTimer(withTimeInterval: 15.0, repeats: true) { [weak self] _ in
+            self?.checkIdleConnectedTimeout()
+        }
+    }
+
+    private func checkIdleConnectedTimeout() {
+        guard let deadline = idleConnectedDeadline else { return }
+        if isWorkoutActive || !isConnected {
+            stopIdleConnectedTimeout()
+            return
+        }
+        if Date() >= deadline {
+            pauseIdleRadio()
         }
     }
 
@@ -294,6 +338,7 @@ final class BikeBleBridge: NSObject, ObservableObject {
         connectTimeoutWorkItem = nil
         linkWatchdogTimer?.invalidate()
         linkWatchdogTimer = nil
+        stopIdleConnectedTimeout()
         lastPacketAt = nil
         playedLockHaptic = false
         isConnected = false
@@ -417,11 +462,17 @@ extension BikeBleBridge: CBCentralManagerDelegate {
     func centralManager(_ central: CBCentralManager, didConnect connected: CBPeripheral) {
         connectTimeoutWorkItem?.cancel()
         connectTimeoutWorkItem = nil
+        if idlePaused && !isWorkoutActive {
+            central.cancelPeripheralConnection(connected)
+            resetConnection(rescan: false)
+            return
+        }
         stopScanCountdown()
         scanTimedOut = false
         isConnected = true
         statusText = "Connected · discovering…"
         startLinkWatchdog()
+        scheduleIdleConnectedTimeoutIfNeeded()
         connected.discoverServices([
             Self.ftmsServiceUUID,
             Self.cyclingPowerServiceUUID,
@@ -430,13 +481,21 @@ extension BikeBleBridge: CBCentralManagerDelegate {
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
-        guard !idlePaused else { return }
+        guard !idlePaused else {
+            resetConnection(rescan: false)
+            return
+        }
         statusText = "Connect failed · retrying…"
         resetConnection(rescan: true)
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
-        guard !idlePaused, !isPickingBike else { return }
+        guard !idlePaused, !isPickingBike else {
+            if idlePaused {
+                resetConnection(rescan: false)
+            }
+            return
+        }
         statusText = "Bike disconnected · reconnecting…"
         resetConnection(rescan: true)
     }
@@ -444,7 +503,7 @@ extension BikeBleBridge: CBCentralManagerDelegate {
 
 extension BikeBleBridge: CBPeripheralDelegate {
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
-        guard error == nil, let services = peripheral.services else { return }
+        guard peripheral === self.peripheral, error == nil, let services = peripheral.services else { return }
         for service in services {
             switch service.uuid {
             case Self.ftmsServiceUUID:
@@ -460,7 +519,7 @@ extension BikeBleBridge: CBPeripheralDelegate {
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
-        guard error == nil, let chars = service.characteristics else { return }
+        guard peripheral === self.peripheral, error == nil, let chars = service.characteristics else { return }
         for char in chars {
             switch char.uuid {
             case Self.indoorBikeDataUUID, Self.cyclingPowerMeasurementUUID:
@@ -484,6 +543,7 @@ extension BikeBleBridge: CBPeripheralDelegate {
     }
 
     func peripheral(_ peripheral: CBPeripheral, didModifyServices invalidatedServices: [CBService]) {
+        guard peripheral === self.peripheral else { return }
         hrInputReady = false
         hrWriteCharacteristic = nil
         statusText = "Bike restarted · refreshing…"
@@ -495,7 +555,7 @@ extension BikeBleBridge: CBPeripheralDelegate {
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
-        guard error == nil, let data = characteristic.value else { return }
+        guard peripheral === self.peripheral, error == nil, let data = characteristic.value else { return }
         lastPacketAt = Date()
         if !playedLockHaptic {
             playedLockHaptic = true

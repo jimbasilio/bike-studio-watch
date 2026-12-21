@@ -8,7 +8,6 @@ private enum RidePage: Hashable {
 }
 
 struct ContentView: View {
-    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var workout: WorkoutManager
     @ObservedObject var ble: BikeBleBridge
     @State private var ridePage: RidePage = .metrics
@@ -39,20 +38,6 @@ struct ContentView: View {
                 BikePickerView(ble: ble)
             } else {
                 IdleView(workout: workout, ble: ble)
-            }
-        }
-        .onChange(of: scenePhase) { _, newPhase in
-            switch newPhase {
-            case .active:
-                ble.resumeIfNeeded()
-            case .background:
-                if !workout.isRunning {
-                    ble.pauseIdleRadio()
-                }
-            case .inactive:
-                break
-            @unknown default:
-                break
             }
         }
     }
