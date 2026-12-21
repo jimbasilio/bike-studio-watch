@@ -51,6 +51,10 @@ final class BikeBleBridge: NSObject, ObservableObject {
         }
     }
 
+    #if DEBUG
+    var isDemoMode: Bool = false
+    #endif
+
     var onTelemetry: ((BikeTelemetry) -> Void)?
 
     private var central: CBCentralManager!
@@ -88,6 +92,12 @@ final class BikeBleBridge: NSObject, ObservableObject {
     override init() {
         super.init()
         savedBikeName = UserDefaults.standard.string(forKey: Self.savedBikeNameKey)
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-demoScreen") {
+            isDemoMode = true
+            idlePaused = true
+        }
+        #endif
         central = CBCentralManager(delegate: self, queue: .main)
     }
 
@@ -388,6 +398,9 @@ final class BikeBleBridge: NSObject, ObservableObject {
 
 extension BikeBleBridge: CBCentralManagerDelegate {
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        #if DEBUG
+        if isDemoMode { return }
+        #endif
         switch central.state {
         case .poweredOn:
             if !idlePaused {

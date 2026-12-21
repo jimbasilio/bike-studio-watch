@@ -28,7 +28,15 @@ struct ContentView: View {
                         .tag(RidePage.nowPlaying)
                 }
                 .tabViewStyle(.page(indexDisplayMode: .automatic))
-                .onAppear { ridePage = .metrics }
+                .onAppear {
+                    #if DEBUG
+                    if BikeStudioWatchApp.requestedDemoScreen == "controls" {
+                        ridePage = .controls
+                        return
+                    }
+                    #endif
+                    ridePage = .metrics
+                }
             } else if let summary = workout.lastSummary {
                 RideSummaryView(summary: summary) {
                     workout.lastSummary = nil
