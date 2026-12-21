@@ -59,11 +59,24 @@ flowchart LR
 
 ### Apple Health Metrics Recorded
 Every saved ride writes a native **Indoor Cycling** workout to Apple Health with:
-- Heart Rate (`BPM`)
+- Heart Rate (`BPM`) & Post-Workout Heart Rate recovery
 - Active Energy Burned (`kcal`)
-- Cycling Power (`W`)
+- Cycling Power (`W`, with full time-series chart in Apple Fitness)
 - Cycling Cadence (`RPM`)
 - Cycling Speed & Cycling Distance (`mi` / `km`)
+
+<table>
+  <tr>
+    <td align="center" valign="top" width="50%">
+      <img src="docs/images/fitness-details.png" alt="Apple Fitness Indoor Cycle workout details showing power, cadence, heart rate, distance, and calories" width="320" /><br />
+      <sub><b>Apple Fitness — Workout Details</b><br />Time, distance, calories, avg power, cadence &amp; HR</sub>
+    </td>
+    <td align="center" valign="top" width="50%">
+      <img src="docs/images/fitness-charts.png" alt="Apple Fitness Heart Rate, Post-Workout Heart Rate, and Cycling Power charts" width="320" /><br />
+      <sub><b>Apple Fitness — Native Graphs</b><br />Heart Rate, recovery HR &amp; Cycling Power</sub>
+    </td>
+  </tr>
+</table>
 
 ## GATT Protocol
 
