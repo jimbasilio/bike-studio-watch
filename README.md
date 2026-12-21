@@ -47,6 +47,7 @@ flowchart LR
 - **Bike -> Watch native Apple Fitness recording:** Subscribes to standard FTMS Indoor Bike Data (`0x1826` / `0x2AD2`, with Cycling Power `0x1818` / `0x2A63` fallback) and saves watts, cadence, speed, distance, active calories, and heart rate directly to Apple Health.
 - **Built for real rides:** Big 3-second rolling power readout, live active calories, heart rate, cadence, and resistance on one glanceable screen (with Always-On Display dimming), a dedicated Controls page (Pause/Resume, Water Lock, End), Now Playing page, and automatic **Apple Fitness Effort / Training Load** scoring (`watchOS 11+`, with a `-`/`+` override right on the Ride Saved summary).
 - **Hardware controls:** Supports the Apple Watch Ultra Action Button (`StartWorkoutIntent` / `PauseWorkoutIntent`) and watchOS two-button Press to Pause (`pauseOrResumeRequest`).
+- **Auto-pause, auto-save & bike-synced finish:** Automatically pauses HealthKit after 15s of zero pedaling (hands-free resume when you pedal), nudges at 3m, and auto-saves forgotten rides at 5m (configurable: Off / 5 / 10 / 15m). When paired with Grupetto + OpenRide (or an FTMS bike sending Machine Status `0x2ADA`), finishing a ride on the bike immediately pauses the Watch and auto-saves after a 15s grace window.
 - **Reliable reconnect & battery-friendly idle:** Automatically handles Android BLE MAC rotation (`GRUP-` scan-response matching), keeps scanning across wrist-down dimming with a wall-clock 30s timeout, stops scanning immediately on Digital Crown / Return-to-Clock, and auto-disconnects an idle bike after 5 minutes if no ride is started.
 
 ## Compatibility
@@ -85,9 +86,11 @@ Bike Studio Watch discovers bikes advertising standard FTMS (`0x1826`) or Cyclin
 | Service / Characteristic | UUID | Direction | Format |
 | --- | --- | --- | --- |
 | Fitness Machine / Indoor Bike Data | `0x1826` / `0x2AD2` | Bike -> Watch | Bluetooth SIG FTMS Indoor Bike Data |
+| Fitness Machine / Machine Status | `0x1826` / `0x2ADA` | Bike -> Watch | Bluetooth SIG FTMS Stop / Pause / Resume status (optional) |
 | Cycling Power / Measurement | `0x1818` / `0x2A63` | Bike -> Watch | Bluetooth SIG Cycling Power (watts fallback) |
 | Heart Rate Input Service | `7a4c0001-8c3d-4e5b-9f12-3a6b7c8d9e0f` | Custom primary | Advertised in GATT table (not in 31-byte adv packet) |
 | Heart Rate Write Characteristic | `7a4c0002-8c3d-4e5b-9f12-3a6b7c8d9e0f` | Watch -> Bike | `[0x00, uint8_bpm]` (or 1-byte raw BPM), Write / Write Without Response |
+| Ride Lifecycle Characteristic | `7a4c0003-8c3d-4e5b-9f12-3a6b7c8d9e0f` | Bike -> Watch | 8-byte LE `[ver=1, state, rideId(u32), seq(u16)]`, Read + Notify |
 
 If the bike does not expose the Heart Rate Input service, Bike Studio Watch still connects and records FTMS watts, cadence, speed, distance, and calories into Apple Health.
 

@@ -1,21 +1,51 @@
 import Foundation
 
-struct BikeTelemetry {
+struct BikeTelemetry: Equatable {
     var speedKmh: Double = 0
     var cadenceRpm: Double = 0
     var resistance: Int = 0
     var watts: Double = 0
+    var hasSpeed: Bool = false
+    var hasCadence: Bool = false
+    var hasResistance: Bool = false
+    var hasWatts: Bool = false
+    var receivedAt: Date? = nil
+}
+
+/// Standard Bluetooth SIG FTMS Fitness Machine Status (0x2ADA) events relevant to ride lifecycle.
+enum FTMSMachineStatusEvent: Equatable {
+    case stoppedByUser
+    case pausedByUser
+    case startedOrResumed
+}
+
+/// Custom Grupetto Ride Lifecycle state carried on characteristic `7A4C0003-8C3D-4E5B-9F12-3A6B7C8D9E0F`.
+enum BikeRideLifecycleState: UInt8, Equatable {
+    case idle = 0
+    case active = 1
+    case paused = 2
+    case finished = 3
+    case discarded = 4
+}
+
+struct BikeRideLifecycleEvent: Equatable {
+    let version: UInt8
+    let state: BikeRideLifecycleState
+    let rideId: UInt32
+    let sequence: UInt16
 }
 
 enum FTMSParser {
+    static let rideLifecycleProtocolVersion: UInt8 = 1
+
     /// Parses a Bluetooth SIG FTMS Indoor Bike Data (0x2AD2) payload.
-    static func parseIndoorBikeData(_ data: Data) -> BikeTelemetry? {
+    static func parseIndoorBikeData(_ data: Data, receivedAt: Date? = Date()) -> BikeTelemetry? {
         let bytes = [UInt8](data)
         guard bytes.count >= 2 else { return nil }
 
         let flags = UInt16(bytes[0]) | (UInt16(bytes[1]) << 8)
         var offset = 2
-        var result = BikeTelemetry()
+        var result = BikeTelemetry(receivedAt: receivedAt)
 
         func readUInt16() -> UInt16? {
             guard offset + 2 <= bytes.count else { return nil }
@@ -33,6 +63,7 @@ enum FTMSParser {
         if (flags & (1 << 0)) == 0 {
             if let rawSpeed = readUInt16() {
                 result.speedKmh = Double(rawSpeed) / 100.0
+                result.hasSpeed = true
             }
         }
         // Bit 1: Average Speed (uint16)
@@ -41,6 +72,7 @@ enum FTMSParser {
         if (flags & (1 << 2)) != 0 {
             if let rawCadence = readUInt16() {
                 result.cadenceRpm = Double(rawCadence) / 2.0
+                result.hasCadence = true
             }
         }
         // Bit 3: Average Cadence (uint16)
@@ -51,12 +83,14 @@ enum FTMSParser {
         if (flags & (1 << 5)) != 0 {
             if let rawRes = readSInt16() {
                 result.resistance = Int(rawRes)
+                result.hasResistance = true
             }
         }
         // Bit 6: Instantaneous Power (sint16, watts)
         if (flags & (1 << 6)) != 0 {
             if let rawPower = readSInt16() {
                 result.watts = max(0, Double(rawPower))
+                result.hasWatts = true
             }
         }
         return result
@@ -68,5 +102,48 @@ enum FTMSParser {
         guard bytes.count >= 4 else { return nil }
         let raw = Int16(bitPattern: UInt16(bytes[2]) | (UInt16(bytes[3]) << 8))
         return max(0, Double(raw))
+    }
+
+    /// Parses Bluetooth SIG FTMS Fitness Machine Status (0x2ADA).
+    /// - 0x02 0x01: Stopped by the User
+    /// - 0x02 0x02: Paused by the User
+    /// - 0x04: Started or Resumed by the User
+    static func parseMachineStatus(_ data: Data) -> FTMSMachineStatusEvent? {
+        let bytes = [UInt8](data)
+        guard let opcode = bytes.first else { return nil }
+        switch opcode {
+        case 0x02:
+            guard bytes.count >= 2 else { return nil }
+            switch bytes[1] {
+            case 0x01: return .stoppedByUser
+            case 0x02: return .pausedByUser
+            default: return nil
+            }
+        case 0x04:
+            return .startedOrResumed
+        default:
+            return nil
+        }
+    }
+
+    /// Parses Grupetto's 8-byte little-endian Ride Lifecycle payload (`7A4C0003`):
+    /// `[version: u8, state: u8, rideId: u32 LE, sequence: u16 LE]`.
+    static func parseRideLifecycle(_ data: Data) -> BikeRideLifecycleEvent? {
+        let bytes = [UInt8](data)
+        guard bytes.count >= 8 else { return nil }
+        let version = bytes[0]
+        guard version == rideLifecycleProtocolVersion else { return nil }
+        guard let state = BikeRideLifecycleState(rawValue: bytes[1]) else { return nil }
+        let rideId = UInt32(bytes[2])
+            | (UInt32(bytes[3]) << 8)
+            | (UInt32(bytes[4]) << 16)
+            | (UInt32(bytes[5]) << 24)
+        let sequence = UInt16(bytes[6]) | (UInt16(bytes[7]) << 8)
+        return BikeRideLifecycleEvent(
+            version: version,
+            state: state,
+            rideId: rideId,
+            sequence: sequence
+        )
     }
 }

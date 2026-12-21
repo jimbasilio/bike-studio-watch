@@ -43,6 +43,9 @@ struct ContentView: View {
                     onUpdateEffort: { score in
                         workout.updateSavedEffort(to: score)
                     },
+                    onDelete: {
+                        Task { await workout.deleteLastSavedWorkout() }
+                    },
                     onDone: {
                         workout.dismissSummary()
                         ble.resumeIfNeeded()
@@ -163,6 +166,7 @@ private struct BikePickerView: View {
 private struct IdleView: View {
     @ObservedObject var workout: WorkoutManager
     @ObservedObject var ble: BikeBleBridge
+    @State private var showSettings: Bool = false
 
     private var isActivelySearching: Bool {
         !ble.isConnected && !ble.scanTimedOut && (ble.isScanning || ble.scanSecondsRemaining > 0)
@@ -277,8 +281,8 @@ private struct IdleView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(.horizontal, 6)
             .toolbar {
-                if !ble.isConnected && ble.scanTimedOut {
-                    ToolbarItem(placement: .topBarLeading) {
+                ToolbarItem(placement: .topBarLeading) {
+                    if !ble.isConnected && ble.scanTimedOut {
                         Button {
                             ble.retryScan()
                         } label: {
@@ -286,6 +290,13 @@ private struct IdleView: View {
                         }
                         .tint(BSTheme.coral)
                         .accessibilityLabel("Retry Scan")
+                    } else {
+                        Button {
+                            showSettings = true
+                        } label: {
+                            Image(systemName: "gearshape")
+                        }
+                        .accessibilityLabel("Auto-Stop Settings")
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -296,6 +307,9 @@ private struct IdleView: View {
                     }
                     .accessibilityLabel("Switch Bike")
                 }
+            }
+            .sheet(isPresented: $showSettings) {
+                AutoStopSettingsView(workout: workout)
             }
             .containerBackground(
                 LinearGradient(
@@ -337,74 +351,105 @@ private struct MetricsPage: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // Top bar: Elapsed anchor + subtle connection indicator
-            HStack(alignment: .firstTextBaseline) {
-                Text(formatRideDuration(workout.elapsedSeconds))
-                    .font(BSTheme.numeral(24, .semibold))
-                    .foregroundStyle(workout.isPaused ? BSTheme.mist : (dimmed ? BSTheme.cyan.opacity(0.7) : BSTheme.cyan))
+        ZStack {
+            VStack(alignment: .leading, spacing: 0) {
+                // Top bar: Elapsed anchor + subtle connection indicator
+                HStack(alignment: .firstTextBaseline) {
+                    Text(formatRideDuration(workout.elapsedSeconds))
+                        .font(BSTheme.numeral(24, .semibold))
+                        .foregroundStyle(workout.isPaused ? BSTheme.mist : (dimmed ? BSTheme.cyan.opacity(0.7) : BSTheme.cyan))
+
+                    Spacer(minLength: 4)
+
+                    if workout.isAutoPaused {
+                        Text("AUTO-PAUSED")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(Color(red: 0.98, green: 0.80, blue: 0.24))
+                    } else if workout.isPaused {
+                        Text("PAUSED")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(BSTheme.coral)
+                    } else if !ble.isConnected {
+                        Label("No Bike", systemImage: "exclamationmark.triangle.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(BSTheme.coral)
+                    } else {
+                        Image(systemName: ble.hrInputReady ? "dot.radiowaves.left.and.right" : "bicycle")
+                            .font(.caption2)
+                            .foregroundStyle(BSTheme.cyan.opacity(dimmed ? 0.5 : 0.75))
+                    }
+                }
+
+                Spacer(minLength: 2)
+
+                // Hero: Power (3-second rolling watts) + live HealthKit active calories
+                VStack(spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(powerText)
+                            .font(BSTheme.numeral(dimmed ? 44 : 50, .bold))
+                            .foregroundStyle(dimmed ? Color.white.opacity(0.8) : .white)
+
+                        Text("W")
+                            .font(.system(size: 19, weight: .semibold, design: .rounded))
+                            .foregroundStyle(BSTheme.mist)
+                    }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+
+                    if workout.isAutoPaused && workout.autoEndBanner == nil {
+                        Text("Pedal to resume")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Color(red: 0.98, green: 0.80, blue: 0.24).opacity(dimmed ? 0.7 : 0.95))
+                            .lineLimit(1)
+                    } else {
+                        HStack(alignment: .firstTextBaseline, spacing: 3) {
+                            Image(systemName: "flame.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color.orange.opacity(dimmed ? 0.65 : 0.95))
+                            Text(calText)
+                                .font(BSTheme.numeral(15, .semibold))
+                                .foregroundStyle(dimmed ? Color.white.opacity(0.7) : .white.opacity(0.92))
+                            Text("CAL")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(BSTheme.mist)
+                        }
+                        .lineLimit(1)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .center)
 
                 Spacer(minLength: 4)
 
-                if workout.isPaused {
-                    Text("PAUSED")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(BSTheme.coral)
-                } else if !ble.isConnected {
-                    Label("No Bike", systemImage: "exclamationmark.triangle.fill")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(BSTheme.coral)
-                } else {
-                    Image(systemName: ble.hrInputReady ? "dot.radiowaves.left.and.right" : "bicycle")
-                        .font(.caption2)
-                        .foregroundStyle(BSTheme.cyan.opacity(dimmed ? 0.5 : 0.75))
+                // Bottom equal-thirds metric strip: centered BPM · RPM · RES
+                HStack(alignment: .top, spacing: 0) {
+                    metricColumn(value: hrText, unit: "BPM", tint: BSTheme.coral)
+                    metricColumn(value: rpmText, unit: "RPM", tint: BSTheme.cyan)
+                    metricColumn(value: resText, unit: "RES", tint: .white)
                 }
+                .padding(.bottom, 6)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .padding(.horizontal, 8)
+            .padding(.top, 2)
 
-            Spacer(minLength: 2)
-
-            // Hero: Power (3-second rolling watts) + live HealthKit active calories
-            VStack(spacing: 2) {
-                HStack(alignment: .firstTextBaseline, spacing: 4) {
-                    Text(powerText)
-                        .font(BSTheme.numeral(dimmed ? 44 : 50, .bold))
-                        .foregroundStyle(dimmed ? Color.white.opacity(0.8) : .white)
-
-                    Text("W")
-                        .font(.system(size: 19, weight: .semibold, design: .rounded))
-                        .foregroundStyle(BSTheme.mist)
-                }
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-
-                HStack(alignment: .firstTextBaseline, spacing: 3) {
-                    Image(systemName: "flame.fill")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Color.orange.opacity(dimmed ? 0.65 : 0.95))
-                    Text(calText)
-                        .font(BSTheme.numeral(15, .semibold))
-                        .foregroundStyle(dimmed ? Color.white.opacity(0.7) : .white.opacity(0.92))
-                    Text("CAL")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(BSTheme.mist)
-                }
-                .lineLimit(1)
+            if let banner = workout.autoEndBanner {
+                AutoEndOverlayCard(
+                    banner: banner,
+                    dimmed: dimmed,
+                    onSaveNow: {
+                        Task { await workout.saveNowFromBanner() }
+                    },
+                    onSecondary: {
+                        switch banner.kind {
+                        case .inactivityNudge:
+                            workout.keepPausedFromBanner()
+                        case .bikeFinished:
+                            workout.cancelBikeFinishFromBanner()
+                        }
+                    }
+                )
             }
-            .frame(maxWidth: .infinity, alignment: .center)
-
-            Spacer(minLength: 4)
-
-            // Bottom equal-thirds metric strip: centered BPM · RPM · RES
-            HStack(alignment: .top, spacing: 0) {
-                metricColumn(value: hrText, unit: "BPM", tint: BSTheme.coral)
-                metricColumn(value: rpmText, unit: "RPM", tint: BSTheme.cyan)
-                metricColumn(value: resText, unit: "RES", tint: .white)
-            }
-            .padding(.bottom, 6)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .padding(.horizontal, 8)
-        .padding(.top, 2)
         .containerBackground(
             dimmed
                 ? AnyShapeStyle(Color.black)
@@ -562,7 +607,9 @@ private struct ControlsPage: View {
 private struct RideSummaryView: View {
     let summary: RideSummary
     let onUpdateEffort: (Int) -> Void
+    let onDelete: () -> Void
     let onDone: () -> Void
+    @State private var confirmDelete: Bool = false
 
     private func effortLabel(for score: Int) -> String {
         switch score {
@@ -586,6 +633,25 @@ private struct RideSummaryView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 8) {
+                    if summary.endReason.isAutomatic {
+                        HStack(spacing: 5) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(BSTheme.cyan)
+                            Text(summary.endReason.summaryBannerTitle)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .lineLimit(2)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(BSTheme.cyan.opacity(0.16))
+                        )
+                    }
+
                     Text(formatRideDuration(summary.durationSeconds))
                         .font(BSTheme.numeral(24, .bold))
                         .foregroundStyle(BSTheme.cyan)
@@ -666,12 +732,26 @@ private struct RideSummaryView: View {
                         .tint(BSTheme.cyan)
                         .foregroundStyle(BSTheme.obsidian)
                         .padding(.top, 2)
+
+                    if summary.endReason.isAutomatic {
+                        Button("Delete Ride", role: .destructive) {
+                            confirmDelete = true
+                        }
+                        .font(.footnote.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .buttonStyle(.bordered)
+                        .tint(BSTheme.coral)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 6)
                 .padding(.bottom, 4)
             }
             .navigationTitle("Ride Saved")
+            .confirmationDialog("Delete this auto-saved ride?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("Delete from Apple Health", role: .destructive, action: onDelete)
+                Button("Keep Ride", role: .cancel) {}
+            }
             .containerBackground(
                 LinearGradient(
                     colors: [BSTheme.cyan.opacity(0.24), BSTheme.obsidian],
@@ -703,5 +783,146 @@ private struct RideSummaryView: View {
                 .lineLimit(1)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+// MARK: - 6. Auto-End Overlay & Settings
+
+private struct AutoEndOverlayCard: View {
+    let banner: AutoEndBannerState
+    let dimmed: Bool
+    let onSaveNow: () -> Void
+    let onSecondary: () -> Void
+
+    private var titleText: String {
+        switch banner.kind {
+        case .inactivityNudge:
+            return "Still riding?"
+        case .bikeFinished(let source, let isDiscarded):
+            return isDiscarded ? "Bike ride ended" : source.label
+        }
+    }
+
+    private var secondaryLabel: String {
+        switch banner.kind {
+        case .inactivityNudge:
+            return "Keep Paused"
+        case .bikeFinished:
+            return "Keep Riding"
+        }
+    }
+
+    private var accentColor: Color {
+        switch banner.kind {
+        case .inactivityNudge:
+            return Color(red: 0.98, green: 0.80, blue: 0.24)
+        case .bikeFinished:
+            return BSTheme.cyan
+        }
+    }
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1.0)) { context in
+            let remaining = max(0, Int(ceil(banner.deadline.timeIntervalSince(context.date))))
+            let countdown = formatCountdown(remaining)
+            VStack(spacing: 6) {
+                Text(titleText)
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(.white)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+
+                Text("Saving in \(countdown)")
+                    .font(BSTheme.numeral(18, .bold))
+                    .foregroundStyle(accentColor)
+
+                Text("Pedal to keep riding")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(BSTheme.mist)
+                    .lineLimit(1)
+
+                VStack(spacing: 5) {
+                    Button("Save Now", action: onSaveNow)
+                        .font(.system(size: 13, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .buttonStyle(.borderedProminent)
+                        .tint(BSTheme.cyan)
+                        .foregroundStyle(BSTheme.obsidian)
+
+                    Button(secondaryLabel, action: onSecondary)
+                        .font(.system(size: 12, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .buttonStyle(.bordered)
+                        .tint(.white)
+                }
+                .padding(.top, 2)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .fill(dimmed ? Color.black.opacity(0.95) : BSTheme.obsidian.opacity(0.96))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .stroke(accentColor.opacity(0.55), lineWidth: 1.5)
+                    )
+            )
+            .padding(4)
+        }
+    }
+
+    private func formatCountdown(_ seconds: Int) -> String {
+        let mins = seconds / 60
+        let secs = seconds % 60
+        return String(format: "%d:%02d", mins, secs)
+    }
+}
+
+private struct AutoStopSettingsView: View {
+    @ObservedObject var workout: WorkoutManager
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Toggle("Auto-Pause", isOn: Binding(
+                    get: { workout.autoSettings.autoPauseEnabled },
+                    set: { value in
+                        var updated = workout.autoSettings
+                        updated.autoPauseEnabled = value
+                        workout.updateAutoSettings(updated)
+                    }
+                ))
+
+                Picker("Auto-Save After", selection: Binding(
+                    get: { workout.autoSettings.autoEndMinutes },
+                    set: { value in
+                        var updated = workout.autoSettings
+                        updated.autoEndMinutes = value
+                        workout.updateAutoSettings(updated)
+                    }
+                )) {
+                    Text("Off").tag(0)
+                    Text("5 min").tag(5)
+                    Text("10 min").tag(10)
+                    Text("15 min").tag(15)
+                }
+
+                Toggle("Follow Bike Finish", isOn: Binding(
+                    get: { workout.autoSettings.followBikeFinish },
+                    set: { value in
+                        var updated = workout.autoSettings
+                        updated.followBikeFinish = value
+                        workout.updateAutoSettings(updated)
+                    }
+                ))
+            }
+            .navigationTitle("Auto-Stop")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
     }
 }

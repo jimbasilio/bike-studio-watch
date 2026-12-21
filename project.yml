@@ -26,8 +26,8 @@ targets:
         CODE_SIGN_ENTITLEMENTS: BikeStudioWatch/BikeStudioWatch.entitlements
         TARGETED_DEVICE_FAMILY: "4"
         PRODUCT_NAME: "BikeStudioWatch"
-        MARKETING_VERSION: "0.1.2"
-        CURRENT_PROJECT_VERSION: "3"
+        MARKETING_VERSION: "0.2.0"
+        CURRENT_PROJECT_VERSION: "4"
         GENERATE_INFOPLIST_FILE: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ENABLE_PREVIEWS: YES
