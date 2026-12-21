@@ -114,7 +114,8 @@ struct BikeStudioWatchApp: App {
                 maxWatts: 294,
                 avgHeartRate: 146,
                 distanceMiles: 10.42,
-                activeCalories: 368
+                activeCalories: 368,
+                effortScore: 7
             )
         default:
             break

@@ -45,7 +45,7 @@ flowchart LR
 ## Features
 - **Watch -> Bike live HR:** Runs a native indoor cycling `HKWorkoutSession` and writes live BPM directly to the bike's Heart Rate Input GATT characteristic.
 - **Bike -> Watch native Apple Fitness recording:** Subscribes to standard FTMS Indoor Bike Data (`0x1826` / `0x2AD2`, with Cycling Power `0x1818` / `0x2A63` fallback) and saves watts, cadence, speed, distance, active calories, and heart rate directly to Apple Health.
-- **Built for real rides:** Big 3-second rolling power readout, live active calories, heart rate, cadence, and resistance on one glanceable screen (with Always-On Display dimming), plus a dedicated Controls page (Pause/Resume, Water Lock, End) and Now Playing page.
+- **Built for real rides:** Big 3-second rolling power readout, live active calories, heart rate, cadence, and resistance on one glanceable screen (with Always-On Display dimming), a dedicated Controls page (Pause/Resume, Water Lock, End), Now Playing page, and automatic **Apple Fitness Effort / Training Load** scoring (`watchOS 11+`, with a `-`/`+` override right on the Ride Saved summary).
 - **Hardware controls:** Supports the Apple Watch Ultra Action Button (`StartWorkoutIntent` / `PauseWorkoutIntent`) and watchOS two-button Press to Pause (`pauseOrResumeRequest`).
 - **Reliable reconnect & battery-friendly idle:** Automatically handles Android BLE MAC rotation (`GRUP-` scan-response matching), keeps scanning across wrist-down dimming with a wall-clock 30s timeout, stops scanning immediately on Digital Crown / Return-to-Clock, and auto-disconnects an idle bike after 5 minutes if no ride is started.
 

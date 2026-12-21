@@ -22,6 +22,7 @@ final class BikeBleBridge: NSObject, ObservableObject {
 
     private static let savedBikeIDKey = "bikestudiowatch.savedBikeUUID"
     private static let savedBikeNameKey = "bikestudiowatch.savedBikeName"
+    private static let savedBikeIsGrupettoKey = "bikestudiowatch.savedBikeIsGrupetto"
     static let idleScanTimeoutSeconds: TimeInterval = 30.0
     static let idleConnectedTimeoutSeconds: TimeInterval = 300.0
     var scanDuration: Int { Int(Self.idleScanTimeoutSeconds) }
@@ -89,6 +90,25 @@ final class BikeBleBridge: NSObject, ObservableObject {
         }
     }
 
+    private var savedBikeIsGrupetto: Bool {
+        get { UserDefaults.standard.bool(forKey: Self.savedBikeIsGrupettoKey) }
+        set { UserDefaults.standard.set(newValue, forKey: Self.savedBikeIsGrupettoKey) }
+    }
+
+    private func updateSavedBikeMetadata(id: UUID? = nil, name: String, isGrupetto: Bool = false) {
+        if let id {
+            savedBikeID = id
+        }
+        let isGeneric = name.caseInsensitiveCompare("Indoor Bike") == .orderedSame
+        if !isGeneric || savedBikeName == nil {
+            savedBikeName = name
+            UserDefaults.standard.set(name, forKey: Self.savedBikeNameKey)
+        }
+        if isGrupetto || name.localizedCaseInsensitiveContains("grupetto") {
+            savedBikeIsGrupetto = true
+        }
+    }
+
     override init() {
         super.init()
         savedBikeName = UserDefaults.standard.string(forKey: Self.savedBikeNameKey)
@@ -111,11 +131,7 @@ final class BikeBleBridge: NSObject, ObservableObject {
         nameFallbackWorkItem = nil
 
         if !isPickingBike, let targetID = savedBikeID {
-            let alreadyConnected = central.retrieveConnectedPeripherals(withServices: [
-                Self.ftmsServiceUUID,
-                Self.cyclingPowerServiceUUID
-            ])
-            if let existing = alreadyConnected.first(where: { $0.identifier == targetID }) {
+            if let existing = matchingConnectedPeripheral(targetID: targetID) {
                 connect(to: existing, displayName: existing.name ?? savedBikeName ?? "Bike")
                 return
             }
@@ -128,6 +144,28 @@ final class BikeBleBridge: NSObject, ObservableObject {
         }
 
         isScanning = true
+        beginCoreBluetoothScan()
+        scheduleIdleTimeoutIfNeeded()
+    }
+
+    private func matchingConnectedPeripheral(targetID: UUID) -> CBPeripheral? {
+        let alreadyConnected = central.retrieveConnectedPeripherals(withServices: [
+            Self.ftmsServiceUUID,
+            Self.cyclingPowerServiceUUID
+        ])
+        if let exact = alreadyConnected.first(where: { $0.identifier == targetID }) {
+            return exact
+        }
+        if let expected = savedBikeName,
+           expected.caseInsensitiveCompare("Indoor Bike") != .orderedSame {
+            return alreadyConnected.first(where: {
+                ($0.name ?? "").caseInsensitiveCompare(expected) == .orderedSame
+            })
+        }
+        return nil
+    }
+
+    private func beginCoreBluetoothScan() {
         // Allow duplicates so scan-response updates (e.g. Android/Grupetto sending only FTMS UUIDs
         // in the primary ADV packet and "Grupetto" + GRUP- manufacturer data in the scan response)
         // are delivered instead of dropped after the first nameless primary packet.
@@ -135,7 +173,6 @@ final class BikeBleBridge: NSObject, ObservableObject {
             withServices: [Self.ftmsServiceUUID, Self.cyclingPowerServiceUUID],
             options: [CBCentralManagerScanOptionAllowDuplicatesKey: true]
         )
-        scheduleIdleTimeoutIfNeeded()
     }
 
     /// Stops all idle BLE scanning and pending connects when the Watch app leaves the foreground
@@ -164,6 +201,15 @@ final class BikeBleBridge: NSObject, ObservableObject {
                 resetConnection(rescan: false)
             }
             startScanning()
+        } else if isScanning && !isConnected && !scanTimedOut {
+            // Re-kick active foreground scanning after wrist-down (.inactive) without resetting the
+            // wall-clock 30s countdown, since watchOS throttles scan-response/duplicate delivery while dimmed.
+            if !isPickingBike, let targetID = savedBikeID,
+               let existing = matchingConnectedPeripheral(targetID: targetID) {
+                connect(to: existing, displayName: existing.name ?? savedBikeName ?? "Bike")
+                return
+            }
+            beginCoreBluetoothScan()
         } else if isConnected && !isWorkoutActive {
             scheduleIdleConnectedTimeoutIfNeeded()
         }
@@ -200,9 +246,8 @@ final class BikeBleBridge: NSObject, ObservableObject {
 
     func selectBike(_ bike: DiscoveredBike) {
         guard let target = peripheralsByID[bike.id] else { return }
-        savedBikeID = bike.id
-        savedBikeName = bike.name
-        UserDefaults.standard.set(bike.name, forKey: Self.savedBikeNameKey)
+        savedBikeIsGrupetto = bike.name.localizedCaseInsensitiveContains("grupetto")
+        updateSavedBikeMetadata(id: bike.id, name: bike.name, isGrupetto: savedBikeIsGrupetto)
         isPickingBike = false
         connect(to: target, displayName: bike.name)
     }
@@ -445,23 +490,29 @@ extension BikeBleBridge: CBCentralManagerDelegate {
         if peripheral != nil || isPickingBike { return }
 
         if let targetID = savedBikeID {
+            let expectedName = savedBikeName
+            let matchesName = expectedName != nil &&
+                expectedName?.caseInsensitiveCompare("Indoor Bike") != .orderedSame &&
+                displayName.caseInsensitiveCompare(expectedName!) == .orderedSame
+            let matchesGrupetto = isGrupettoAdv && (
+                savedBikeIsGrupetto ||
+                expectedName == nil ||
+                expectedName?.caseInsensitiveCompare("Indoor Bike") == .orderedSame ||
+                expectedName?.localizedCaseInsensitiveContains("grupetto") == true
+            )
+
             if discovered.identifier == targetID {
                 nameFallbackWorkItem?.cancel()
                 nameFallbackWorkItem = nil
-                savedBikeName = displayName
-                UserDefaults.standard.set(displayName, forKey: Self.savedBikeNameKey)
-                connect(to: discovered, displayName: displayName)
-            } else if let expectedName = savedBikeName,
-                      displayName.caseInsensitiveCompare(expectedName) == .orderedSame,
-                      nameFallbackWorkItem == nil {
+                updateSavedBikeMetadata(name: displayName, isGrupetto: isGrupettoAdv)
+                connect(to: discovered, displayName: displayName == "Indoor Bike" ? (savedBikeName ?? displayName) : displayName)
+            } else if (matchesName || matchesGrupetto), nameFallbackWorkItem == nil {
                 // Likely the same Android/Peloton bike after a BLE MAC rotation or app restart.
                 // Wait 1.5s in case an exact-UUID bike also answers, then auto-adopt the new UUID.
                 let work = DispatchWorkItem { [weak self] in
                     guard let self, self.peripheral == nil, !self.isPickingBike, !self.idlePaused else { return }
                     self.nameFallbackWorkItem = nil
-                    self.savedBikeID = discovered.identifier
-                    self.savedBikeName = displayName
-                    UserDefaults.standard.set(displayName, forKey: Self.savedBikeNameKey)
+                    self.updateSavedBikeMetadata(id: discovered.identifier, name: displayName, isGrupetto: isGrupettoAdv)
                     self.connect(to: discovered, displayName: displayName)
                 }
                 nameFallbackWorkItem = work
@@ -524,6 +575,7 @@ extension BikeBleBridge: CBPeripheralDelegate {
             case Self.cyclingPowerServiceUUID:
                 peripheral.discoverCharacteristics([Self.cyclingPowerMeasurementUUID], for: service)
             case Self.hrInputServiceUUID:
+                savedBikeIsGrupetto = true
                 peripheral.discoverCharacteristics([Self.hrInputWriteUUID], for: service)
             default:
                 break

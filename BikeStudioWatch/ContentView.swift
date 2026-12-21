@@ -38,10 +38,16 @@ struct ContentView: View {
                     ridePage = .metrics
                 }
             } else if let summary = workout.lastSummary {
-                RideSummaryView(summary: summary) {
-                    workout.lastSummary = nil
-                    ble.resumeIfNeeded()
-                }
+                RideSummaryView(
+                    summary: summary,
+                    onUpdateEffort: { score in
+                        workout.updateSavedEffort(to: score)
+                    },
+                    onDone: {
+                        workout.dismissSummary()
+                        ble.resumeIfNeeded()
+                    }
+                )
             } else if ble.isPickingBike || (ble.savedBikeName == nil && !ble.isConnected) {
                 BikePickerView(ble: ble)
             } else {
@@ -555,40 +561,116 @@ private struct ControlsPage: View {
 
 private struct RideSummaryView: View {
     let summary: RideSummary
+    let onUpdateEffort: (Int) -> Void
     let onDone: () -> Void
+
+    private func effortLabel(for score: Int) -> String {
+        switch score {
+        case ...3: return "Easy"
+        case 4...6: return "Moderate"
+        case 7...8: return "Hard"
+        default: return "All Out"
+        }
+    }
+
+    private func effortTint(for score: Int) -> Color {
+        switch score {
+        case ...3: return BSTheme.cyan
+        case 4...6: return Color(red: 0.98, green: 0.80, blue: 0.24)
+        case 7...8: return Color.orange
+        default: return BSTheme.coral
+        }
+    }
 
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 0) {
-                Text(formatRideDuration(summary.durationSeconds))
-                    .font(BSTheme.numeral(26, .bold))
-                    .foregroundStyle(BSTheme.cyan)
-                    .padding(.top, 2)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(formatRideDuration(summary.durationSeconds))
+                        .font(BSTheme.numeral(24, .bold))
+                        .foregroundStyle(BSTheme.cyan)
 
-                Spacer(minLength: 6)
+                    Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 8) {
+                        GridRow {
+                            summaryStat(summary.avgWatts.map { "\($0)" } ?? "--", unit: summary.avgWatts != nil ? "W" : nil, label: "AVG PWR", tint: .white)
+                            summaryStat(summary.avgHeartRate.map { "\($0)" } ?? "--", unit: nil, label: "AVG BPM", tint: BSTheme.coral)
+                        }
+                        GridRow {
+                            summaryStat(String(format: "%.2f", summary.distanceMiles), unit: "mi", label: "DIST", tint: BSTheme.cyan)
+                            summaryStat("\(summary.activeCalories)", unit: nil, label: "KCAL", tint: .white)
+                        }
+                    }
 
-                Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 10) {
-                    GridRow {
-                        summaryStat(summary.avgWatts.map { "\($0)" } ?? "--", unit: summary.avgWatts != nil ? "W" : nil, label: "AVG PWR", tint: .white)
-                        summaryStat(summary.avgHeartRate.map { "\($0)" } ?? "--", unit: nil, label: "AVG BPM", tint: BSTheme.coral)
+                    if let score = summary.effortScore {
+                        HStack(spacing: 6) {
+                            Button {
+                                guard score > 1 else { return }
+                                WKInterfaceDevice.current().play(.click)
+                                onUpdateEffort(score - 1)
+                            } label: {
+                                Image(systemName: "minus")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .frame(width: 28, height: 28)
+                            }
+                            .buttonStyle(.plain)
+                            .background(Circle().fill(Color.white.opacity(score > 1 ? 0.14 : 0.05)))
+                            .foregroundStyle(score > 1 ? .white : BSTheme.mist.opacity(0.4))
+                            .disabled(score <= 1)
+
+                            Spacer(minLength: 2)
+
+                            VStack(spacing: 0) {
+                                HStack(alignment: .firstTextBaseline, spacing: 2) {
+                                    Text("\(score)")
+                                        .font(BSTheme.numeral(17, .bold))
+                                        .foregroundStyle(effortTint(for: score))
+                                    Text("/10")
+                                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                        .foregroundStyle(BSTheme.mist)
+                                }
+                                Text("EFFORT · \(effortLabel(for: score).uppercased())")
+                                    .font(.system(size: 9, weight: .semibold))
+                                    .foregroundStyle(BSTheme.mist)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                            }
+
+                            Spacer(minLength: 2)
+
+                            Button {
+                                guard score < 10 else { return }
+                                WKInterfaceDevice.current().play(.click)
+                                onUpdateEffort(score + 1)
+                            } label: {
+                                Image(systemName: "plus")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .frame(width: 28, height: 28)
+                            }
+                            .buttonStyle(.plain)
+                            .background(Circle().fill(Color.white.opacity(score < 10 ? 0.14 : 0.05)))
+                            .foregroundStyle(score < 10 ? .white : BSTheme.mist.opacity(0.4))
+                            .disabled(score >= 10)
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 5)
+                        .background(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(Color.white.opacity(0.08))
+                        )
                     }
-                    GridRow {
-                        summaryStat(String(format: "%.2f", summary.distanceMiles), unit: "mi", label: "DIST", tint: BSTheme.cyan)
-                        summaryStat("\(summary.activeCalories)", unit: nil, label: "KCAL", tint: .white)
-                    }
+
+                    Button("Done", action: onDone)
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .buttonStyle(.borderedProminent)
+                        .tint(BSTheme.cyan)
+                        .foregroundStyle(BSTheme.obsidian)
+                        .padding(.top, 2)
                 }
-
-                Spacer(minLength: 8)
-
-                Button("Done", action: onDone)
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
-                    .buttonStyle(.borderedProminent)
-                    .tint(BSTheme.cyan)
-                    .foregroundStyle(BSTheme.obsidian)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 6)
+                .padding(.bottom, 4)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .padding(.horizontal, 8)
             .navigationTitle("Ride Saved")
             .containerBackground(
                 LinearGradient(

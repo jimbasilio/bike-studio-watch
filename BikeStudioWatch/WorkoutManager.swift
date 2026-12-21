@@ -10,6 +10,7 @@ struct RideSummary: Identifiable {
     let avgHeartRate: Int?
     let distanceMiles: Double
     let activeCalories: Int
+    var effortScore: Int? = nil
 }
 
 @MainActor
@@ -38,6 +39,11 @@ final class WorkoutManager: NSObject, ObservableObject {
     private var maxWattsSeen: Double = 0
     private var hrSum: Int = 0
     private var hrCount: Int = 0
+    private var maxHrSeen: Int = 0
+    private var lastSavedWorkout: HKWorkout?
+    private var lastEffortSample: HKQuantitySample?
+    private var desiredEffortScore: Int?
+    private var isSyncingEffort: Bool = false
 
     init(bleBridge: BikeBleBridge) {
         self.bleBridge = bleBridge
@@ -54,7 +60,7 @@ final class WorkoutManager: NSObject, ObservableObject {
             errorMessage = "HealthKit unavailable"
             return false
         }
-        let shareTypes: Set<HKSampleType> = [
+        var shareTypes: Set<HKSampleType> = [
             HKObjectType.workoutType(),
             HKQuantityType(.heartRate),
             HKQuantityType(.activeEnergyBurned),
@@ -63,16 +69,25 @@ final class WorkoutManager: NSObject, ObservableObject {
             HKQuantityType(.cyclingSpeed),
             HKQuantityType(.distanceCycling),
         ]
-        let readTypes: Set<HKObjectType> = [
+        var readTypes: Set<HKObjectType> = [
             HKQuantityType(.heartRate),
             HKQuantityType(.activeEnergyBurned),
             HKQuantityType(.cyclingPower),
             HKQuantityType(.cyclingCadence),
             HKQuantityType(.cyclingSpeed),
             HKQuantityType(.distanceCycling),
+            HKCharacteristicType(.dateOfBirth),
         ]
+        if #available(watchOS 11.0, *) {
+            shareTypes.insert(HKQuantityType(.workoutEffortScore))
+            readTypes.insert(HKQuantityType(.workoutEffortScore))
+        }
         do {
             try await healthStore.requestAuthorization(toShare: shareTypes, read: readTypes)
+            guard healthStore.authorizationStatus(for: HKObjectType.workoutType()) == .sharingAuthorized else {
+                errorMessage = "Enable Health → Workouts in Settings"
+                return false
+            }
             return true
         } catch {
             errorMessage = error.localizedDescription
@@ -109,7 +124,11 @@ final class WorkoutManager: NSObject, ObservableObject {
             maxWattsSeen = 0
             hrSum = 0
             hrCount = 0
+            maxHrSeen = 0
             lastSummary = nil
+            lastSavedWorkout = nil
+            lastEffortSample = nil
+            desiredEffortScore = nil
 
             let start = Date()
             newSession.startActivity(with: start)
@@ -125,6 +144,9 @@ final class WorkoutManager: NSObject, ObservableObject {
             bleBridge.startKeepalive()
             startElapsedTimer()
         } catch {
+            session?.end()
+            session = nil
+            builder = nil
             errorMessage = "Start failed: \(error.localizedDescription)"
         }
     }
@@ -173,6 +195,7 @@ final class WorkoutManager: NSObject, ObservableObject {
         let finalAvgW = wattsCount > 0 ? Int((wattsSum / Double(wattsCount)).rounded()) : nil
         let finalMaxW = wattsCount > 0 ? Int(maxWattsSeen.rounded()) : nil
         let finalAvgHr = hrCount > 0 ? Int((Double(hrSum) / Double(hrCount)).rounded()) : nil
+        let finalMaxHr = maxHrSeen > 0 ? maxHrSeen : nil
 
         let endDate = Date()
         activeSession?.stopActivity(with: endDate)
@@ -180,14 +203,28 @@ final class WorkoutManager: NSObject, ObservableObject {
             if save {
                 do {
                     try await activeBuilder.endCollection(at: endDate)
-                    _ = try await activeBuilder.finishWorkout()
+                    let savedWorkout = try await activeBuilder.finishWorkout()
+                    var initialEffort: Int? = nil
+                    if #available(watchOS 11.0, *), let savedWorkout {
+                        let estimated = estimateEffortScore(
+                            durationSeconds: finalDuration,
+                            avgHeartRate: finalAvgHr,
+                            maxHeartRate: finalMaxHr,
+                            avgWatts: finalAvgW
+                        )
+                        lastSavedWorkout = savedWorkout
+                        lastEffortSample = nil
+                        initialEffort = estimated
+                        await persistEffortScore(estimated, for: savedWorkout)
+                    }
                     lastSummary = RideSummary(
                         durationSeconds: finalDuration,
                         avgWatts: finalAvgW,
                         maxWatts: finalMaxW,
                         avgHeartRate: finalAvgHr,
                         distanceMiles: finalDistanceMiles,
-                        activeCalories: finalCalories
+                        activeCalories: finalCalories,
+                        effortScore: initialEffort
                     )
                 } catch {
                     errorMessage = "Save failed: \(error.localizedDescription)"
@@ -199,6 +236,117 @@ final class WorkoutManager: NSObject, ObservableObject {
         activeSession?.end()
         WKInterfaceDevice.current().play(.stop)
         isRunning = false
+    }
+
+    func dismissSummary() {
+        lastSummary = nil
+        lastSavedWorkout = nil
+        lastEffortSample = nil
+        desiredEffortScore = nil
+    }
+
+    func updateSavedEffort(to score: Int) {
+        let clamped = min(max(score, 1), 10)
+        if var summary = lastSummary {
+            summary.effortScore = clamped
+            lastSummary = summary
+        }
+        guard #available(watchOS 11.0, *), lastSavedWorkout != nil else { return }
+        desiredEffortScore = clamped
+        guard !isSyncingEffort else { return }
+        isSyncingEffort = true
+        Task { @MainActor in
+            defer { isSyncingEffort = false }
+            while let target = desiredEffortScore {
+                desiredEffortScore = nil
+                guard let workout = lastSavedWorkout else { break }
+                await persistEffortScore(target, for: workout)
+            }
+        }
+    }
+
+    /// Estimates a 1–10 Apple Fitness Effort score from heart rate reserve/max %, power fallback, and ride length.
+    private func estimateEffortScore(
+        durationSeconds: TimeInterval,
+        avgHeartRate: Int?,
+        maxHeartRate: Int?,
+        avgWatts: Int?
+    ) -> Int {
+        var score: Int
+        if let avgHr = avgHeartRate, avgHr > 0 {
+            let estimatedMaxHr = estimatedUserMaxHeartRate()
+            let avgPct = Double(avgHr) / estimatedMaxHr
+            let peakPct = Double(max(avgHr, maxHeartRate ?? avgHr)) / estimatedMaxHr
+            let intensity = 0.85 * avgPct + 0.15 * peakPct
+
+            switch intensity {
+            case ..<0.55: score = 2
+            case ..<0.62: score = 3
+            case ..<0.68: score = 4
+            case ..<0.74: score = 5
+            case ..<0.80: score = 6
+            case ..<0.85: score = 7
+            case ..<0.90: score = 8
+            case ..<0.94: score = 9
+            default:      score = 10
+            }
+        } else if let watts = avgWatts, watts > 0 {
+            switch watts {
+            case ..<80:  score = 3
+            case ..<120: score = 4
+            case ..<160: score = 5
+            case ..<200: score = 6
+            case ..<240: score = 7
+            default:     score = 8
+            }
+        } else {
+            score = 5
+        }
+
+        if durationSeconds >= 45 * 60, (4...8).contains(score) {
+            score += 1
+        } else if durationSeconds < 5 * 60, score > 3 {
+            score -= 1
+        }
+        return min(max(score, 1), 10)
+    }
+
+    private func estimatedUserMaxHeartRate() -> Double {
+        if let dob = try? healthStore.dateOfBirthComponents(),
+           let birthDate = Calendar.current.date(from: dob),
+           let years = Calendar.current.dateComponents([.year], from: birthDate, to: Date()).year,
+           (15...95).contains(years) {
+            // Tanaka formula (208 - 0.7 * age)
+            return min(max(208.0 - 0.7 * Double(years), 150.0), 205.0)
+        }
+        return 185.0
+    }
+
+    @available(watchOS 11.0, *)
+    private func persistEffortScore(_ score: Int, for workout: HKWorkout) async {
+        let clamped = min(max(score, 1), 10)
+        let effortType = HKQuantityType(.workoutEffortScore)
+        let quantity = HKQuantity(unit: .appleEffortScore(), doubleValue: Double(clamped))
+        let newSample = HKQuantitySample(
+            type: effortType,
+            quantity: quantity,
+            start: workout.startDate,
+            end: workout.endDate
+        )
+
+        if let previous = lastEffortSample {
+            try? await healthStore.unrelateWorkoutEffortSample(previous, from: workout, activity: nil)
+            try? await healthStore.delete(previous)
+            lastEffortSample = nil
+        }
+
+        do {
+            try await healthStore.save(newSample)
+            try await healthStore.relateWorkoutEffortSample(newSample, with: workout, activity: nil)
+            lastEffortSample = newSample
+        } catch {
+            // Leave ride saved cleanly if effort write permission wasn't granted.
+        }
     }
 
     private func startElapsedTimer() {
@@ -313,6 +461,7 @@ extension WorkoutManager: HKLiveWorkoutBuilderDelegate {
                         if bpm > 0 {
                             self.hrSum += bpm
                             self.hrCount += 1
+                            if bpm > self.maxHrSeen { self.maxHrSeen = bpm }
                         }
                         self.bleBridge.sendHeartRate(bpm)
                     }
