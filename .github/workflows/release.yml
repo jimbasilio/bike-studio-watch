@@ -1,0 +1,121 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify tag, tests & simulator build
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    outputs:
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      make_latest: ${{ steps.meta.outputs.make_latest }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate SemVer tag, ancestry, and watchOS MARKETING_VERSION
+        id: meta
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Tag '$TAG' is not valid SemVer (expected vX.Y.Z or vX.Y.Z-prerelease)"
+            exit 1
+          fi
+
+          # Ensure the tagged commit is on main or a release/* branch.
+          CONTAINING_BRANCHES="$(git branch -r --contains "$GITHUB_SHA")"
+          if ! grep -qE '^[[:space:]]+origin/(main|release/.+)$' <<< "$CONTAINING_BRANCHES"; then
+            echo "::error::Tagged commit $GITHUB_SHA is not reachable from origin/main or origin/release/*"
+            exit 1
+          fi
+
+          # watchOS CFBundleShortVersionString (MARKETING_VERSION) only allows X.Y.Z integers,
+          # so compare against the base version with any -prerelease suffix stripped.
+          BASE_VERSION="${TAG#v}"
+          BASE_VERSION="${BASE_VERSION%%-*}"
+
+          YML_VER="$(sed -nE 's/^[[:space:]]*MARKETING_VERSION:[[:space:]]*"([^"]+)".*$/\1/p' project.yml | sort -u)"
+          if [[ "$YML_VER" != "$BASE_VERSION" ]]; then
+            echo "::error::Tag base version ($BASE_VERSION) does not match project.yml MARKETING_VERSION ($YML_VER)"
+            exit 1
+          fi
+
+          PBX_VERS="$(sed -nE 's/^[[:space:]]*MARKETING_VERSION = "?([^";]+)"?;.*$/\1/p' BikeStudioWatch.xcodeproj/project.pbxproj | sort -u)"
+          if [[ -z "$PBX_VERS" ]]; then
+            echo "::error::Could not parse MARKETING_VERSION from project.pbxproj"
+            exit 1
+          fi
+          while IFS= read -r v; do
+            if [[ "$v" != "$BASE_VERSION" ]]; then
+              echo "::error::Tag base version ($BASE_VERSION) does not match project.pbxproj MARKETING_VERSION ($v)"
+              exit 1
+            fi
+          done <<< "$PBX_VERS"
+
+          YML_BUILD="$(sed -nE 's/^[[:space:]]*CURRENT_PROJECT_VERSION:[[:space:]]*"?([0-9]+)"?.*$/\1/p' project.yml | sort -u)"
+          PBX_BUILDS="$(sed -nE 's/^[[:space:]]*CURRENT_PROJECT_VERSION = "?([0-9]+)"?;.*$/\1/p' BikeStudioWatch.xcodeproj/project.pbxproj | sort -u)"
+          if [[ -z "$YML_BUILD" || "$YML_BUILD" != "$PBX_BUILDS" ]]; then
+            echo "::error::CURRENT_PROJECT_VERSION mismatch: project.yml has '$YML_BUILD', project.pbxproj has '$PBX_BUILDS'"
+            exit 1
+          fi
+
+          if [[ "$TAG" == *-* ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+            echo "make_latest=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+            echo "make_latest=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "Verified tag $TAG (MARKETING_VERSION=$BASE_VERSION, build=$YML_BUILD)"
+
+      - name: Run standalone Swift unit tests
+        run: ./scripts/run-tests.sh
+
+      - name: Create CI Local.xcconfig stub
+        run: |
+          if [[ ! -f Local.xcconfig ]]; then
+            printf 'DEVELOPMENT_TEAM =\n' > Local.xcconfig
+          fi
+
+      - name: Build watchOS Simulator Debug target
+        run: |
+          xcodebuild \
+            -project BikeStudioWatch.xcodeproj \
+            -scheme BikeStudioWatch \
+            -configuration Debug \
+            -destination 'generic/platform=watchOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO \
+            DEVELOPMENT_TEAM="" \
+            build
+
+  release:
+    name: Publish GitHub Release
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Publish source release
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          generate_release_notes: true
+          prerelease: ${{ needs.verify.outputs.prerelease }}
+          make_latest: ${{ needs.verify.outputs.make_latest }}
+          body: |
+            Source release for watchOS. Apple Watch apps cannot be sideloaded from GitHub Releases; build and install with Xcode using your Apple Developer Team ID (see [Building & Installing](https://github.com/jimbasilio/bike-studio-watch#building--installing)).

@@ -1,0 +1,39 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+
+language: "en-US"
+early_access: false
+
+reviews:
+  profile: "chill"
+  high_level_summary: true
+  collapse_walkthrough: true
+  poem: false
+  path_filters:
+    - "!**/*.xcodeproj/**"
+  auto_review:
+    enabled: true
+    drafts: false
+    auto_incremental_review: true
+    base_branches:
+      - "main"
+    ignore_usernames:
+      - "dependabot[bot]"
+    ignore_title_keywords:
+      - "[WIP]"
+      - "WIP:"
+      - "DO NOT MERGE"
+  path_instructions:
+    - path: "BikeStudioWatch/**"
+      instructions: |
+        Bike Studio Watch is a standalone watchOS 10+ SwiftUI app connecting directly to indoor bikes over BLE (FTMS / Cycling Power + custom HR/lifecycle GATT) and recording HKWorkoutSession workouts to Apple Health.
+        Focus reviews on:
+        - CoreBluetooth delegate threading, reconnect/MAC-rotation races, and scan/idle battery lifecycle.
+        - HealthKit HKWorkoutSession / HKLiveWorkoutBuilder state transitions, auto-pause/auto-save edge cases, and Always-On Display behavior.
+        - Bounds checking and endianness in FTMS / Cycling Power / ride-lifecycle binary parsers.
+        - Ignore formatting nitpicks.
+    - path: "BikeStudioWatchTests/**"
+      instructions: "Focus on test assertions, byte-level edge cases, and state-machine regression coverage."
+    - path: "scripts/**"
+      instructions: "Check bash strict mode, quoting, temp file cleanup, and safe simulator/tooling behavior."
+    - path: ".github/**"
+      instructions: "Check workflow permissions (least privilege), pinned action SHAs, watchOS version validation, and prerelease tag handling."

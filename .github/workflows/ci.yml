@@ -1,0 +1,94 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  watchos:
+    name: watchOS tests & simulator build
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Run standalone Swift unit tests
+        run: ./scripts/run-tests.sh
+
+      - name: Verify project.yml and pbxproj versions agree
+        run: |
+          set -euo pipefail
+          YML_VER="$(sed -nE 's/^[[:space:]]*MARKETING_VERSION:[[:space:]]*"([^"]+)".*$/\1/p' project.yml | sort -u)"
+          if [[ -z "$YML_VER" || "$(wc -l <<< "$YML_VER" | tr -d ' ')" != "1" ]]; then
+            echo "::error::Expected a single MARKETING_VERSION in project.yml (got '$YML_VER')"
+            exit 1
+          fi
+          PBX_VERS="$(sed -nE 's/^[[:space:]]*MARKETING_VERSION = "?([^";]+)"?;.*$/\1/p' BikeStudioWatch.xcodeproj/project.pbxproj | sort -u)"
+          if [[ -z "$PBX_VERS" ]]; then
+            echo "::error::Could not parse MARKETING_VERSION from project.pbxproj"
+            exit 1
+          fi
+          while IFS= read -r v; do
+            if [[ "$v" != "$YML_VER" ]]; then
+              echo "::error::MARKETING_VERSION mismatch: project.yml has '$YML_VER', project.pbxproj has '$v'"
+              exit 1
+            fi
+          done <<< "$PBX_VERS"
+
+          YML_BUILD="$(sed -nE 's/^[[:space:]]*CURRENT_PROJECT_VERSION:[[:space:]]*"?([0-9]+)"?.*$/\1/p' project.yml | sort -u)"
+          PBX_BUILDS="$(sed -nE 's/^[[:space:]]*CURRENT_PROJECT_VERSION = "?([0-9]+)"?;.*$/\1/p' BikeStudioWatch.xcodeproj/project.pbxproj | sort -u)"
+          if [[ -z "$YML_BUILD" || "$YML_BUILD" != "$PBX_BUILDS" ]]; then
+            echo "::error::CURRENT_PROJECT_VERSION mismatch: project.yml has '$YML_BUILD', project.pbxproj has '$PBX_BUILDS'"
+            exit 1
+          fi
+          echo "Verified MARKETING_VERSION=$YML_VER (build $YML_BUILD) across project.yml and project.pbxproj"
+
+      - name: Create CI Local.xcconfig stub
+        run: |
+          if [[ ! -f Local.xcconfig ]]; then
+            printf 'DEVELOPMENT_TEAM =\n' > Local.xcconfig
+          fi
+
+      - name: Build watchOS Simulator Debug target
+        run: |
+          xcodebuild \
+            -project BikeStudioWatch.xcodeproj \
+            -scheme BikeStudioWatch \
+            -configuration Debug \
+            -destination 'generic/platform=watchOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO \
+            DEVELOPMENT_TEAM="" \
+            build
+
+  shell-scripts:
+    name: Shell script checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+
+      - name: Check bash syntax and shellcheck
+        run: |
+          for f in scripts/*.sh; do
+            bash -n "$f"
+          done
+          shellcheck -S warning scripts/*.sh
