@@ -13,12 +13,14 @@ final class BikeBleBridge: NSObject, ObservableObject {
 
     static let ftmsServiceUUID = CBUUID(string: "1826")
     static let indoorBikeDataUUID = CBUUID(string: "2AD2")
+    static let ftmsMachineStatusUUID = CBUUID(string: "2ADA")
     static let cyclingPowerServiceUUID = CBUUID(string: "1818")
     static let cyclingPowerMeasurementUUID = CBUUID(string: "2A63")
 
-    // Custom inbound BLE Heart Rate Input Service (optional; supported by Grupetto)
+    // Custom inbound BLE Heart Rate Input + Ride Lifecycle Service (optional; supported by Grupetto)
     static let hrInputServiceUUID = CBUUID(string: "7A4C0001-8C3D-4E5B-9F12-3A6B7C8D9E0F")
     static let hrInputWriteUUID = CBUUID(string: "7A4C0002-8C3D-4E5B-9F12-3A6B7C8D9E0F")
+    static let rideLifecycleUUID = CBUUID(string: "7A4C0003-8C3D-4E5B-9F12-3A6B7C8D9E0F")
 
     private static let savedBikeIDKey = "bikestudiowatch.savedBikeUUID"
     private static let savedBikeNameKey = "bikestudiowatch.savedBikeName"
@@ -33,6 +35,7 @@ final class BikeBleBridge: NSObject, ObservableObject {
     @Published var scanTimedOut: Bool = false
     @Published var scanSecondsRemaining: Int = 0
     @Published var hrInputReady: Bool = false
+    @Published var rideLifecycleReady: Bool = false
     @Published var bikeName: String? = nil
     @Published var savedBikeName: String? = nil
     @Published var isPickingBike: Bool = false
@@ -57,11 +60,17 @@ final class BikeBleBridge: NSObject, ObservableObject {
     #endif
 
     var onTelemetry: ((BikeTelemetry) -> Void)?
+    var onMachineStatus: ((FTMSMachineStatusEvent) -> Void)?
+    var onRideLifecycle: ((BikeRideLifecycleEvent, Bool) -> Void)?
+    private(set) var latestLifecycleEvent: BikeRideLifecycleEvent?
+    var lastTelemetryPacketAt: Date? { lastPacketAt }
 
     private var central: CBCentralManager!
     private var peripheral: CBPeripheral?
     private var peripheralsByID: [UUID: CBPeripheral] = [:]
     private var hrWriteCharacteristic: CBCharacteristic?
+    private var rideLifecycleCharacteristic: CBCharacteristic?
+    private var expectingInitialLifecycleRead: Bool = false
     private var latestBpm: Int?
     private var keepaliveTimer: Timer?
     private var linkWatchdogTimer: Timer?
@@ -398,7 +407,10 @@ final class BikeBleBridge: NSObject, ObservableObject {
         playedLockHaptic = false
         isConnected = false
         hrInputReady = false
+        rideLifecycleReady = false
         hrWriteCharacteristic = nil
+        rideLifecycleCharacteristic = nil
+        expectingInitialLifecycleRead = false
         peripheral = nil
         bikeName = nil
         telemetry = BikeTelemetry()
@@ -571,12 +583,12 @@ extension BikeBleBridge: CBPeripheralDelegate {
         for service in services {
             switch service.uuid {
             case Self.ftmsServiceUUID:
-                peripheral.discoverCharacteristics([Self.indoorBikeDataUUID], for: service)
+                peripheral.discoverCharacteristics([Self.indoorBikeDataUUID, Self.ftmsMachineStatusUUID], for: service)
             case Self.cyclingPowerServiceUUID:
                 peripheral.discoverCharacteristics([Self.cyclingPowerMeasurementUUID], for: service)
             case Self.hrInputServiceUUID:
                 savedBikeIsGrupetto = true
-                peripheral.discoverCharacteristics([Self.hrInputWriteUUID], for: service)
+                peripheral.discoverCharacteristics([Self.hrInputWriteUUID, Self.rideLifecycleUUID], for: service)
             default:
                 break
             }
@@ -587,7 +599,7 @@ extension BikeBleBridge: CBPeripheralDelegate {
         guard peripheral === self.peripheral, error == nil, let chars = service.characteristics else { return }
         for char in chars {
             switch char.uuid {
-            case Self.indoorBikeDataUUID, Self.cyclingPowerMeasurementUUID:
+            case Self.indoorBikeDataUUID, Self.cyclingPowerMeasurementUUID, Self.ftmsMachineStatusUUID:
                 peripheral.setNotifyValue(true, for: char)
             case Self.hrInputWriteUUID:
                 hrWriteCharacteristic = char
@@ -598,6 +610,16 @@ extension BikeBleBridge: CBPeripheralDelegate {
                     WKInterfaceDevice.current().play(.success)
                 }
                 writeCurrentHeartRate()
+            case Self.rideLifecycleUUID:
+                rideLifecycleCharacteristic = char
+                rideLifecycleReady = true
+                if char.properties.contains(.notify) {
+                    peripheral.setNotifyValue(true, for: char)
+                }
+                if char.properties.contains(.read) {
+                    expectingInitialLifecycleRead = true
+                    peripheral.readValue(for: char)
+                }
             default:
                 break
             }
@@ -610,7 +632,10 @@ extension BikeBleBridge: CBPeripheralDelegate {
     func peripheral(_ peripheral: CBPeripheral, didModifyServices invalidatedServices: [CBService]) {
         guard peripheral === self.peripheral else { return }
         hrInputReady = false
+        rideLifecycleReady = false
         hrWriteCharacteristic = nil
+        rideLifecycleCharacteristic = nil
+        expectingInitialLifecycleRead = false
         statusText = "Bike restarted · refreshing…"
         peripheral.discoverServices([
             Self.ftmsServiceUUID,
@@ -627,7 +652,7 @@ extension BikeBleBridge: CBPeripheralDelegate {
             WKInterfaceDevice.current().play(.success)
         }
         if characteristic.uuid == Self.indoorBikeDataUUID,
-           let parsed = FTMSParser.parseIndoorBikeData(data) {
+           let parsed = FTMSParser.parseIndoorBikeData(data, receivedAt: Date()) {
             telemetry = parsed
             updateRollingPower(parsed.watts)
             onTelemetry?(parsed)
@@ -635,9 +660,20 @@ extension BikeBleBridge: CBPeripheralDelegate {
                   let watts = FTMSParser.parseCyclingPowerWatts(data) {
             var updated = telemetry
             updated.watts = watts
+            updated.hasWatts = true
+            updated.receivedAt = Date()
             telemetry = updated
             updateRollingPower(watts)
             onTelemetry?(updated)
+        } else if characteristic.uuid == Self.ftmsMachineStatusUUID,
+                  let statusEvent = FTMSParser.parseMachineStatus(data) {
+            onMachineStatus?(statusEvent)
+        } else if characteristic.uuid == Self.rideLifecycleUUID,
+                  let lifecycleEvent = FTMSParser.parseRideLifecycle(data) {
+            let isInitial = expectingInitialLifecycleRead
+            expectingInitialLifecycleRead = false
+            latestLifecycleEvent = lifecycleEvent
+            onRideLifecycle?(lifecycleEvent, isInitial)
         }
     }
 }

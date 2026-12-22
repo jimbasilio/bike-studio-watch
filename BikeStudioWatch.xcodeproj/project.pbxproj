@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		380A91F574658F44AD66026D /* DesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = D83175A2880367565842230C /* DesignSystem.swift */; };
 		40179D1A3F0580D0E6AE1254 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 355C17060B275CB8773E345D /* ContentView.swift */; };
+		405C4C6F3B3BC0409FEE8C61 /* RideAutoStateEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01C83EFF5F548713E253311 /* RideAutoStateEngine.swift */; };
 		4EE300D1D68E9D0E123D4F4C /* FTMSParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1E40EA8EA405B8B041D2461 /* FTMSParser.swift */; };
 		913D4A0A8856D146835386DF /* BikeBleBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7CC0A2031479BBE5BBA6A4A /* BikeBleBridge.swift */; };
 		916FD4D5A6A6D26C870BF796 /* BikeStudioWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE2F803CB472F024489246E8 /* BikeStudioWatchApp.swift */; };
@@ -23,6 +24,7 @@
 		3EBEB4B30323D46C518CCDB3 /* WorkoutIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutIntents.swift; sourceTree = "<group>"; };
 		6B6E257C4CEA87037B48B233 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		774D5921677E3BE5721BB9C7 /* WorkoutManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutManager.swift; sourceTree = "<group>"; };
+		A01C83EFF5F548713E253311 /* RideAutoStateEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RideAutoStateEngine.swift; sourceTree = "<group>"; };
 		A022760DB50889D046E1D9E4 /* BikeStudioWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = BikeStudioWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		B1E40EA8EA405B8B041D2461 /* FTMSParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FTMSParser.swift; sourceTree = "<group>"; };
 		CE2F803CB472F024489246E8 /* BikeStudioWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BikeStudioWatchApp.swift; sourceTree = "<group>"; };
@@ -44,6 +46,7 @@
 				D83175A2880367565842230C /* DesignSystem.swift */,
 				B1E40EA8EA405B8B041D2461 /* FTMSParser.swift */,
 				6B6E257C4CEA87037B48B233 /* Info.plist */,
+				A01C83EFF5F548713E253311 /* RideAutoStateEngine.swift */,
 				3EBEB4B30323D46C518CCDB3 /* WorkoutIntents.swift */,
 				774D5921677E3BE5721BB9C7 /* WorkoutManager.swift */,
 			);
@@ -107,6 +110,7 @@
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					37DB08712CBBCFB7235B9377 = {
+						DevelopmentTeam = 2PM4Q7VYT5;
 						ProvisioningStyle = Automatic;
 					};
 				};
@@ -151,6 +155,7 @@
 				40179D1A3F0580D0E6AE1254 /* ContentView.swift in Sources */,
 				380A91F574658F44AD66026D /* DesignSystem.swift in Sources */,
 				4EE300D1D68E9D0E123D4F4C /* FTMSParser.swift in Sources */,
+				405C4C6F3B3BC0409FEE8C61 /* RideAutoStateEngine.swift in Sources */,
 				E99929C7FEF08B34BE548FC6 /* WorkoutIntents.swift in Sources */,
 				C745778677A1C9A7F05C1CF0 /* WorkoutManager.swift in Sources */,
 			);
@@ -164,11 +169,11 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = BikeStudioWatch/BikeStudioWatch.entitlements;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = BikeStudioWatch/Info.plist;
-				MARKETING_VERSION = 0.1.2;
+				MARKETING_VERSION = 0.2.0;
 				PRODUCT_NAME = BikeStudioWatch;
 				SDKROOT = watchos;
 				SKIP_INSTALL = YES;
@@ -242,11 +247,11 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = BikeStudioWatch/BikeStudioWatch.entitlements;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = BikeStudioWatch/Info.plist;
-				MARKETING_VERSION = 0.1.2;
+				MARKETING_VERSION = 0.2.0;
 				PRODUCT_NAME = BikeStudioWatch;
 				SDKROOT = watchos;
 				SKIP_INSTALL = YES;
