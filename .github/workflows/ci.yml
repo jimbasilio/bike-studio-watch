@@ -17,7 +17,7 @@ permissions:
 jobs:
   watchos:
     name: watchOS tests & simulator build
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     timeout-minutes: 25
     steps:
       - name: Checkout
