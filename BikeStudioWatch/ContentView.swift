@@ -1497,11 +1497,13 @@ private struct AutoEndOverlayView: View {
                 }
 
                 if !dimmed {
-                    Text("Pedal to keep riding")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(BSTheme.mist)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+                    if case .inactivityNudge = banner.kind {
+                        Text("Pedal to keep riding")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(BSTheme.mist)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
 
                     Spacer(minLength: 4)
 
