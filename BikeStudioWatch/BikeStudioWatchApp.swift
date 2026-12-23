@@ -23,11 +23,11 @@ struct BikeStudioWatchApp: App {
             #endif
             switch newPhase {
             case .active:
-                if workoutManager.lastSummary == nil {
+                if workoutManager.lastSummary == nil && workoutManager.finishPhase == nil {
                     bleBridge.resumeIfNeeded()
                 }
             case .background:
-                if !workoutManager.isRunning {
+                if !workoutManager.isRunning && workoutManager.finishPhase == nil {
                     bleBridge.pauseIdleRadio()
                 }
             case .inactive:
@@ -47,6 +47,8 @@ struct BikeStudioWatchApp: App {
         return args[idx + 1]
     }
 
+    /// Stages deterministic screens for `scripts/capture-screenshots.sh`:
+    /// searching, ready, picker, timeout, metrics, disconnected, controls, end, summary.
     @MainActor
     private static func applyDemoScreenIfRequested() {
         guard let screen = requestedDemoScreen else { return }
@@ -55,67 +57,113 @@ struct BikeStudioWatchApp: App {
         ble.isDemoMode = true
         ble.stopScanning()
 
+        // Common baseline: Bluetooth on, nothing in flight.
+        ble.bluetooth = .poweredOn
+        ble.isIdlePaused = false
+        ble.isConnected = false
+        ble.isConnecting = false
+        ble.isScanning = false
+        ble.scanTimedOut = false
+        ble.scanSecondsRemaining = 0
+        ble.isPickingBike = false
+        ble.hrInputReady = false
+        ble.isSendingHeartRate = false
+        ble.discoveredBikes = []
+        ble.telemetry = BikeTelemetry()
+        ble.powerRolling3s = nil
+        ble.stripLayout = nil
+        workout.isRunning = false
+        workout.lastSummary = nil
+        workout.errorMessage = nil
+
+        let grupettoID = "GRUP-PLTN7C1E4F2A"
+        let liveTelemetry = BikeTelemetry(speedKmh: 33.8, cadenceRpm: 86, resistance: 44, watts: 184, receivedAt: Date())
+
+        func stageSavedGrupetto() {
+            ble.savedBikeName = "Grupetto"
+            ble.savedBikeGrupettoID = grupettoID
+        }
+
+        func stageRide() {
+            stageSavedGrupetto()
+            workout.isRunning = true
+            workout.isPaused = false
+            workout.elapsedSeconds = 28 * 60 + 14
+            workout.heartRateBpm = 148
+            workout.isHeartRateFresh = true
+            workout.activeCalories = 342
+            workout.distanceMeters = 16_770
+            workout.hasDistanceData = true
+            ble.isConnected = true
+            ble.hrInputReady = true
+            ble.isSendingHeartRate = true
+            ble.bikeName = "Grupetto"
+            ble.telemetry = liveTelemetry
+            ble.powerRolling3s = 184
+            ble.stripLayout = .full
+        }
+
         switch screen {
         case "searching":
-            workout.isRunning = false
-            workout.lastSummary = nil
-            ble.isPickingBike = true
-            ble.discoveredBikes = []
-            ble.isConnected = false
-            ble.hrInputReady = false
-            ble.scanTimedOut = false
             ble.savedBikeName = nil
+            ble.savedBikeGrupettoID = nil
             ble.bikeName = nil
+            ble.isPickingBike = true
             ble.isScanning = true
             ble.scanSecondsRemaining = 24
         case "picker":
-            workout.isRunning = false
-            workout.lastSummary = nil
+            ble.savedBikeName = nil
+            ble.savedBikeGrupettoID = nil
             ble.isPickingBike = true
-            ble.isConnected = false
-            ble.scanTimedOut = false
             ble.isScanning = true
             ble.scanSecondsRemaining = 24
             ble.discoveredBikes = [
-                DiscoveredBike(id: UUID(), name: "Grupetto", rssi: -52),
-                DiscoveredBike(id: UUID(), name: "KICKR BIKE", rssi: -74)
+                DiscoveredBike(id: UUID(), name: "Grupetto", rssi: -52, grupettoID: grupettoID),
+                DiscoveredBike(id: UUID(), name: "KICKR BIKE", rssi: -68),
+                DiscoveredBike(id: UUID(), name: "IC4 Bike", rssi: -81)
             ]
+        case "timeout":
+            stageSavedGrupetto()
+            ble.bikeName = nil
+            ble.scanTimedOut = true
         case "ready":
-            workout.isRunning = false
-            workout.lastSummary = nil
-            ble.isPickingBike = false
+            stageSavedGrupetto()
             ble.isConnected = true
             ble.hrInputReady = true
-            ble.scanTimedOut = false
-            ble.isScanning = false
-            ble.savedBikeName = "Grupetto"
             ble.bikeName = "Grupetto"
-            ble.telemetry = BikeTelemetry(speedKmh: 31.4, cadenceRpm: 84, resistance: 42, watts: 162)
+            ble.telemetry = BikeTelemetry(speedKmh: 31.4, cadenceRpm: 84, resistance: 42, watts: 162, receivedAt: Date())
             ble.powerRolling3s = 162
-        case "metrics", "controls":
-            workout.isRunning = true
-            workout.isPaused = false
-            workout.lastSummary = nil
-            workout.elapsedSeconds = 28 * 60 + 14
-            workout.heartRateBpm = 148
-            workout.activeCalories = 342
-            ble.isPickingBike = false
-            ble.isConnected = true
-            ble.hrInputReady = true
-            ble.savedBikeName = "Grupetto"
-            ble.bikeName = "Grupetto"
-            ble.telemetry = BikeTelemetry(speedKmh: 33.8, cadenceRpm: 86, resistance: 44, watts: 184)
-            ble.powerRolling3s = 184
+            ble.stripLayout = .full
+        case "metrics", "controls", "end":
+            stageRide()
+        case "autosave":
+            stageRide()
+            workout.isPaused = true
+            workout.autoEndBanner = AutoEndBannerState(
+                kind: .bikeFinished(source: .openRide, isDiscardedOnBike: false),
+                deadline: Date().addingTimeInterval(15)
+            )
+        case "disconnected":
+            stageRide()
+            ble.isConnected = false
+            ble.isScanning = true
+            ble.hrInputReady = false
+            ble.isSendingHeartRate = false
+            ble.bikeName = nil
+            ble.telemetry = BikeTelemetry()
+            ble.powerRolling3s = nil
+            workout.isBikeLinkLost = true
         case "summary":
-            workout.isRunning = false
+            stageSavedGrupetto()
             workout.lastSummary = RideSummary(
                 durationSeconds: 30 * 60,
                 avgWatts: 176,
                 maxWatts: 294,
                 avgHeartRate: 146,
-                distanceMiles: 10.42,
+                distanceMeters: 16_770,
                 activeCalories: 368,
-                effortScore: 7
+                estimatedEffort: 7,
+                supportsEffort: true
             )
         default:
             break

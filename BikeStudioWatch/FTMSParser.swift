@@ -1,15 +1,24 @@
 import Foundation
 
+/// One parsed telemetry packet (or a merged fresh snapshot of several packets).
+///
+/// Every field is optional: `nil` means the bike did not report it (flag omitted,
+/// unsupported, still waiting, or stale), which the UI renders as `—` and HealthKit
+/// never receives. A genuine reported `0` stays `0`.
 struct BikeTelemetry: Equatable {
-    var speedKmh: Double = 0
-    var cadenceRpm: Double = 0
-    var resistance: Int = 0
-    var watts: Double = 0
-    var hasSpeed: Bool = false
-    var hasCadence: Bool = false
-    var hasResistance: Bool = false
-    var hasWatts: Bool = false
+    var speedKmh: Double? = nil
+    var cadenceRpm: Double? = nil
+    var resistance: Int? = nil
+    var watts: Double? = nil
     var receivedAt: Date? = nil
+
+    var hasSpeed: Bool { speedKmh != nil }
+    var hasCadence: Bool { cadenceRpm != nil }
+    var hasResistance: Bool { resistance != nil }
+    var hasWatts: Bool { watts != nil }
+
+    /// True when at least one measurement field is present.
+    var hasAnyField: Bool { hasSpeed || hasCadence || hasResistance || hasWatts }
 }
 
 /// Standard Bluetooth SIG FTMS Fitness Machine Status (0x2ADA) events relevant to ride lifecycle.
@@ -63,7 +72,6 @@ enum FTMSParser {
         if (flags & (1 << 0)) == 0 {
             if let rawSpeed = readUInt16() {
                 result.speedKmh = Double(rawSpeed) / 100.0
-                result.hasSpeed = true
             }
         }
         // Bit 1: Average Speed (uint16)
@@ -72,7 +80,6 @@ enum FTMSParser {
         if (flags & (1 << 2)) != 0 {
             if let rawCadence = readUInt16() {
                 result.cadenceRpm = Double(rawCadence) / 2.0
-                result.hasCadence = true
             }
         }
         // Bit 3: Average Cadence (uint16)
@@ -83,20 +90,19 @@ enum FTMSParser {
         if (flags & (1 << 5)) != 0 {
             if let rawRes = readSInt16() {
                 result.resistance = Int(rawRes)
-                result.hasResistance = true
             }
         }
         // Bit 6: Instantaneous Power (sint16, watts)
         if (flags & (1 << 6)) != 0 {
             if let rawPower = readSInt16() {
                 result.watts = max(0, Double(rawPower))
-                result.hasWatts = true
             }
         }
         return result
     }
 
     /// Parses standard Cycling Power Measurement (0x2A63) instantaneous watts as a fallback.
+    /// Instantaneous Power (sint16) is mandatory in this characteristic, so a reported `0` is genuine.
     static func parseCyclingPowerWatts(_ data: Data) -> Double? {
         let bytes = [UInt8](data)
         guard bytes.count >= 4 else { return nil }

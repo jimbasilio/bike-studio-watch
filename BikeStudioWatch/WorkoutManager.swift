@@ -8,10 +8,16 @@ struct RideSummary: Identifiable {
     let avgWatts: Int?
     let maxWatts: Int?
     let avgHeartRate: Int?
-    let distanceMiles: Double
+    /// `nil` when the bike never reported speed (shown as `—`, not `0.00`).
+    let distanceMeters: Double?
     let activeCalories: Int
-    var effortScore: Int? = nil
+    /// Auto-estimated effort, or `nil` when neither HR nor watts were recorded.
+    var estimatedEffort: Int? = nil
+    /// Effort can be written to HealthKit (watchOS 11+ and a saved workout).
+    var supportsEffort: Bool = false
     var endReason: RideEndReason = .manual
+    /// Some mid-ride `builder.add` calls failed.
+    var measurementsIncomplete: Bool = false
 }
 
 struct AutoEndBannerState: Equatable {
@@ -24,20 +30,56 @@ struct AutoEndBannerState: Equatable {
     let deadline: Date
 }
 
+/// Visible state while a finished ride is being written to HealthKit.
+enum RideFinishPhase: Equatable {
+    case saving
+    case failed(message: String)
+}
+
+enum EffortSaveState: Equatable {
+    case idle
+    case saving
+    case failed
+}
+
+private enum RideSaveError: LocalizedError {
+    case noWorkoutReturned
+    case builderUnavailable
+
+    var errorDescription: String? {
+        switch self {
+        case .noWorkoutReturned: return "Apple Health didn't return the saved workout."
+        case .builderUnavailable: return "The workout recorder is no longer available."
+        }
+    }
+}
+
 @MainActor
 final class WorkoutManager: NSObject, ObservableObject {
     static let shared = WorkoutManager(bleBridge: BikeBleBridge.shared)
 
+    static let healthSettingsPath = "Settings → Health → Apps → Bike Studio Watch"
+
     @Published var isRunning: Bool = false
+    @Published var isStarting: Bool = false
     @Published var isPaused: Bool = false
     @Published var isAutoPaused: Bool = false
     @Published var isEnding: Bool = false
     @Published var heartRateBpm: Int = 0
+    @Published var isHeartRateFresh: Bool = false
     @Published var activeCalories: Double = 0
     @Published var distanceMeters: Double = 0
+    /// The bike reported speed at least once this ride (otherwise distance shows `—`).
+    @Published var hasDistanceData: Bool = false
     @Published var elapsedSeconds: TimeInterval = 0
     @Published var lastSummary: RideSummary? = nil
     @Published var errorMessage: String? = nil
+    /// Visible mid-ride problem (session error / unexpected end).
+    @Published var liveIssue: String? = nil
+    /// Sustained mid-ride bike-link loss ("Bike disconnected · still recording").
+    @Published var isBikeLinkLost: Bool = false
+    @Published var finishPhase: RideFinishPhase? = nil
+    @Published var effortSaveState: EffortSaveState = .idle
     @Published var autoEndBanner: AutoEndBannerState? = nil
     @Published var autoSettings: RideAutoSettings
 
@@ -48,6 +90,7 @@ final class WorkoutManager: NSObject, ObservableObject {
     private var session: HKWorkoutSession?
     private var builder: HKLiveWorkoutBuilder?
     private var elapsedTimer: Timer?
+    private var lastHeartRateAt: Date?
     private var lastSampleWriteAt: Date?
     private var pendingZeroSamples: [PendingTelemetryBatch] = []
     private var stopContinuation: CheckedContinuation<Void, Never>?
@@ -57,15 +100,23 @@ final class WorkoutManager: NSObject, ObservableObject {
     private var hrSum: Int = 0
     private var hrCount: Int = 0
     private var maxHrSeen: Int = 0
+    private var measurementWriteFailures: Int = 0
+    private var linkMonitor = RideLinkMonitor()
+    private var pendingFinish: PendingFinish?
     private var lastSavedWorkout: HKWorkout?
     private var lastEffortSample: HKQuantitySample?
-    private var desiredEffortScore: Int?
-    private var isSyncingEffort: Bool = false
 
     private struct PendingTelemetryBatch {
         let samples: [HKSample]
         let watts: Double?
         let deltaMeters: Double
+    }
+
+    /// Everything needed to retry saving after a failure, without recomputing from live state.
+    private struct PendingFinish {
+        let summary: RideSummary
+        let endDate: Date
+        var collectionEnded: Bool
     }
 
     init(bleBridge: BikeBleBridge) {
@@ -90,6 +141,12 @@ final class WorkoutManager: NSObject, ObservableObject {
                 self?.handleRideLifecycle(event, isInitialRead: isInitial)
             }
         }
+        bleBridge.onLinkDown = { [weak self] in
+            Task { @MainActor in
+                // Break the sample interval so distance isn't smeared across the gap.
+                self?.lastSampleWriteAt = nil
+            }
+        }
     }
 
     func updateAutoSettings(_ newSettings: RideAutoSettings) {
@@ -99,12 +156,10 @@ final class WorkoutManager: NSObject, ObservableObject {
         syncAutoUiState()
     }
 
-    func requestAuthorization() async -> Bool {
-        guard HKHealthStore.isHealthDataAvailable() else {
-            errorMessage = "HealthKit unavailable"
-            return false
-        }
-        var shareTypes: Set<HKSampleType> = [
+    // MARK: - HealthKit Authorization
+
+    private var shareTypes: Set<HKSampleType> {
+        var types: Set<HKSampleType> = [
             HKObjectType.workoutType(),
             HKQuantityType(.heartRate),
             HKQuantityType(.activeEnergyBurned),
@@ -113,37 +168,76 @@ final class WorkoutManager: NSObject, ObservableObject {
             HKQuantityType(.cyclingSpeed),
             HKQuantityType(.distanceCycling),
         ]
-        var readTypes: Set<HKObjectType> = [
+        if #available(watchOS 11.0, *) {
+            types.insert(HKQuantityType(.workoutEffortScore))
+        }
+        return types
+    }
+
+    private var readTypes: Set<HKObjectType> {
+        var types: Set<HKObjectType> = [
             HKQuantityType(.heartRate),
             HKQuantityType(.activeEnergyBurned),
             HKQuantityType(.cyclingPower),
             HKQuantityType(.cyclingCadence),
             HKQuantityType(.cyclingSpeed),
             HKQuantityType(.distanceCycling),
+            // Age for Tanaka max-HR effort estimation.
             HKCharacteristicType(.dateOfBirth),
         ]
         if #available(watchOS 11.0, *) {
-            shareTypes.insert(HKQuantityType(.workoutEffortScore))
-            readTypes.insert(HKQuantityType(.workoutEffortScore))
+            types.insert(HKQuantityType(.workoutEffortScore))
         }
+        return types
+    }
+
+    /// True only when HealthKit has never been asked (`.shouldRequest`), so returning riders start
+    /// immediately and first-time riders see a one-line explanation before the system sheet.
+    func healthAuthorizationNeedsPrompt() async -> Bool {
+        guard HKHealthStore.isHealthDataAvailable() else { return false }
         do {
-            try await healthStore.requestAuthorization(toShare: shareTypes, read: readTypes)
-            guard healthStore.authorizationStatus(for: HKObjectType.workoutType()) == .sharingAuthorized else {
-                errorMessage = "Enable Health → Workouts in Settings"
-                return false
-            }
-            return true
+            return try await healthStore.statusForAuthorizationRequest(toShare: shareTypes, read: readTypes) == .shouldRequest
         } catch {
-            errorMessage = error.localizedDescription
             return false
         }
     }
 
-    func startRide() async {
-        guard !isRunning, !isEnding else { return }
+    func requestAuthorization() async -> Bool {
+        guard HKHealthStore.isHealthDataAvailable() else {
+            errorMessage = "Apple Health isn't available on this watch."
+            return false
+        }
+        do {
+            try await healthStore.requestAuthorization(toShare: shareTypes, read: readTypes)
+            guard healthStore.authorizationStatus(for: HKObjectType.workoutType()) == .sharingAuthorized else {
+                errorMessage = "Allow Workouts in \(Self.healthSettingsPath)"
+                return false
+            }
+            return true
+        } catch {
+            errorMessage = "Health access failed. Check \(Self.healthSettingsPath)"
+            return false
+        }
+    }
+
+    // MARK: - Ride Lifecycle
+
+    /// Starts a ride. Requires a connected bike; guarded against rapid double taps and simultaneous
+    /// Action Button presses. Returns `true` only when the workout is actually running.
+    @discardableResult
+    func startRide() async -> Bool {
+        guard !isRunning, !isEnding, !isStarting, finishPhase == nil else { return isRunning }
+        guard bleBridge.isConnected else { return false }
+        isStarting = true
+        defer { isStarting = false }
         errorMessage = nil
+
         let authorized = await requestAuthorization()
-        guard authorized else { return }
+        guard authorized else { return false }
+        guard bleBridge.isConnected else {
+            errorMessage = "Bike disconnected. Reconnect to start."
+            return false
+        }
 
         let config = HKWorkoutConfiguration()
         config.activityType = .cycling
@@ -159,6 +253,8 @@ final class WorkoutManager: NSObject, ObservableObject {
             session = newSession
             builder = newBuilder
             heartRateBpm = 0
+            isHeartRateFresh = false
+            lastHeartRateAt = nil
             activeCalories = 0
             distanceMeters = 0
             elapsedSeconds = 0
@@ -170,10 +266,15 @@ final class WorkoutManager: NSObject, ObservableObject {
             hrSum = 0
             hrCount = 0
             maxHrSeen = 0
+            hasDistanceData = false
+            measurementWriteFailures = 0
+            linkMonitor.reset()
+            isBikeLinkLost = false
+            liveIssue = nil
             lastSummary = nil
             lastSavedWorkout = nil
             lastEffortSample = nil
-            desiredEffortScore = nil
+            effortSaveState = .idle
 
             let start = Date()
             newSession.startActivity(with: start)
@@ -186,36 +287,59 @@ final class WorkoutManager: NSObject, ObservableObject {
             autoEngine.startWorkout(at: start, initialLifecycle: bleBridge.latestLifecycleEvent)
             bleBridge.isWorkoutActive = true
             WKInterfaceDevice.current().play(.start)
-            if !bleBridge.isConnected {
-                bleBridge.retryScan()
-            }
             bleBridge.startKeepalive()
             startElapsedTimer()
+            return true
         } catch {
             session?.end()
             session = nil
             builder = nil
-            errorMessage = "Start failed: \(error.localizedDescription)"
+            errorMessage = "Couldn't start: \(error.localizedDescription)"
+            return false
         }
     }
 
+    /// Action Button / Start Workout intent. With no saved bike, opens bike selection instead of
+    /// starting an unconnected ride; with a saved bike, waits briefly for it to connect.
+    func startRideFromIntent() async -> Bool {
+        if isRunning { return true }
+        guard finishPhase == nil else { return false }
+        guard bleBridge.hasSavedBike else {
+            if !bleBridge.isPickingBike {
+                bleBridge.beginBikeSwitch()
+            }
+            return false
+        }
+        if !bleBridge.isConnected {
+            if bleBridge.connectionState.needsUserAction {
+                bleBridge.retryScan()
+            }
+            let deadline = Date().addingTimeInterval(12)
+            while !bleBridge.isConnected, Date() < deadline {
+                let state = bleBridge.connectionState
+                if state == .bluetoothOff || state == .unauthorized || state == .timedOut { break }
+                try? await Task.sleep(nanoseconds: 250_000_000)
+            }
+        }
+        guard bleBridge.isConnected else { return false }
+        return await startRide()
+    }
+
     func pause() {
-        guard let session, !isPaused else { return }
+        guard isRunning, !isEnding, let session, !isPaused else { return }
         flushPendingZeroSamples()
         autoEngine.userDidPause()
         session.pause()
-        isPaused = true
-        lastSampleWriteAt = nil
+        setPaused(true)
         syncAutoUiState()
         WKInterfaceDevice.current().play(.click)
     }
 
     func resume() {
-        guard let session, isPaused else { return }
+        guard isRunning, !isEnding, let session, isPaused else { return }
         autoEngine.userDidResume()
-        lastSampleWriteAt = nil
         session.resume()
-        isPaused = false
+        setPaused(false)
         syncAutoUiState()
         WKInterfaceDevice.current().play(.start)
     }
@@ -225,6 +349,19 @@ final class WorkoutManager: NSObject, ObservableObject {
             resume()
         } else {
             pause()
+        }
+    }
+
+    /// Single place pause state changes, so HR sharing and sample intervals stay consistent.
+    private func setPaused(_ paused: Bool) {
+        guard isPaused != paused else { return }
+        isPaused = paused
+        lastSampleWriteAt = nil
+        if paused {
+            // Never transmit a stale BPM to the bike while paused.
+            bleBridge.stopKeepalive()
+        } else if isRunning, !isEnding {
+            bleBridge.startKeepalive()
         }
     }
 
@@ -253,8 +390,12 @@ final class WorkoutManager: NSObject, ObservableObject {
         await endRide(save: true, reason: reason)
     }
 
+    func dismissLiveIssue() {
+        liveIssue = nil
+    }
+
     func endRide(save: Bool, reason: RideEndReason = .manual) async {
-        guard !isEnding else { return }
+        guard isRunning, !isEnding, finishPhase == nil else { return }
         isEnding = true
         defer { isEnding = false }
 
@@ -266,70 +407,112 @@ final class WorkoutManager: NSObject, ObservableObject {
         autoEndBanner = nil
         bleBridge.isWorkoutActive = false
         bleBridge.stopKeepalive()
+        linkMonitor.reset()
+        isBikeLinkLost = false
 
-        let activeSession = session
-        let activeBuilder = builder
-        isPaused = false
-
-        let finalDuration = activeBuilder?.elapsedTime ?? elapsedSeconds
-        let finalDistanceMiles = distanceMeters / 1609.344
-        let finalCalories = Int(activeCalories.rounded())
+        let finalDuration = builder?.elapsedTime ?? elapsedSeconds
         let finalAvgW = wattsCount > 0 ? Int((wattsSum / Double(wattsCount)).rounded()) : nil
         let finalMaxW = wattsCount > 0 ? Int(maxWattsSeen.rounded()) : nil
         let finalAvgHr = hrCount > 0 ? Int((Double(hrSum) / Double(hrCount)).rounded()) : nil
-        let finalMaxHr = maxHrSeen > 0 ? maxHrSeen : nil
+        let draft = RideSummary(
+            durationSeconds: finalDuration,
+            avgWatts: finalAvgW,
+            maxWatts: finalMaxW,
+            avgHeartRate: finalAvgHr,
+            distanceMeters: hasDistanceData ? distanceMeters : nil,
+            activeCalories: Int(activeCalories.rounded()),
+            endReason: reason
+        )
 
         let endDate = Date()
-        if let activeSession {
-            await stopSessionAndWaitForStopped(activeSession, at: endDate)
+        if let session {
+            await stopSessionAndWaitForStopped(session, at: endDate)
         }
 
-        if let activeBuilder {
-            if save {
-                do {
-                    try await activeBuilder.endCollection(at: endDate)
-                    let savedWorkout = try await activeBuilder.finishWorkout()
-                    var initialEffort: Int? = nil
-                    if #available(watchOS 11.0, *), let savedWorkout {
-                        let estimated = estimateEffortScore(
-                            durationSeconds: finalDuration,
-                            avgHeartRate: finalAvgHr,
-                            maxHeartRate: finalMaxHr,
-                            avgWatts: finalAvgW
-                        )
-                        lastSavedWorkout = savedWorkout
-                        lastEffortSample = nil
-                        initialEffort = estimated
-                        await persistEffortScore(estimated, for: savedWorkout)
-                    }
-                    lastSummary = RideSummary(
-                        durationSeconds: finalDuration,
-                        avgWatts: finalAvgW,
-                        maxWatts: finalMaxW,
-                        avgHeartRate: finalAvgHr,
-                        distanceMiles: finalDistanceMiles,
-                        activeCalories: finalCalories,
-                        effortScore: initialEffort,
-                        endReason: reason
-                    )
-                } catch {
-                    errorMessage = "Save failed: \(error.localizedDescription)"
-                }
-            } else {
-                activeBuilder.discardWorkout()
-            }
+        guard save else {
+            discardActiveWorkout()
+            WKInterfaceDevice.current().play(.stop)
+            return
         }
-        activeSession?.end()
+        pendingFinish = PendingFinish(summary: draft, endDate: endDate, collectionEnded: false)
+        await performFinish()
+    }
+
+    /// Ends collection and finishes the workout, keeping `session`/`builder` alive until HealthKit
+    /// returns a saved workout. On failure the ride stays recoverable behind Try Again / Discard.
+    private func performFinish() async {
+        guard var pending = pendingFinish else { return }
+        finishPhase = .saving
+        do {
+            guard let builder else { throw RideSaveError.builderUnavailable }
+            if !pending.collectionEnded {
+                try await builder.endCollection(at: pending.endDate)
+                pending.collectionEnded = true
+                pendingFinish = pending
+            }
+            guard let savedWorkout = try await builder.finishWorkout() else {
+                throw RideSaveError.noWorkoutReturned
+            }
+
+            session?.end()
+            session = nil
+            self.builder = nil
+            lastSavedWorkout = savedWorkout
+            lastEffortSample = nil
+
+            var summary = pending.summary
+            summary.measurementsIncomplete = measurementWriteFailures > 0
+            if #available(watchOS 11.0, *) {
+                summary.supportsEffort = true
+                summary.estimatedEffort = EffortEstimator.estimate(
+                    durationSeconds: summary.durationSeconds,
+                    avgHeartRate: summary.avgHeartRate,
+                    maxHeartRate: maxHrSeen > 0 ? maxHrSeen : nil,
+                    avgWatts: summary.avgWatts,
+                    userMaxHeartRate: estimatedUserMaxHeartRate()
+                )
+            }
+            lastSummary = summary
+            pendingFinish = nil
+            finishPhase = nil
+            isRunning = false
+            WKInterfaceDevice.current().play(summary.endReason.isAutomatic ? .success : .stop)
+        } catch {
+            finishPhase = .failed(message: error.localizedDescription)
+            WKInterfaceDevice.current().play(.failure)
+        }
+    }
+
+    func retrySave() async {
+        guard case .failed = finishPhase, !isEnding else { return }
+        isEnding = true
+        defer { isEnding = false }
+        await performFinish()
+    }
+
+    /// Explicit discard after a failed save (the alert names the consequence).
+    func discardAfterFailedSave() {
+        guard case .failed = finishPhase else { return }
+        discardActiveWorkout()
+        WKInterfaceDevice.current().play(.stop)
+    }
+
+    private func discardActiveWorkout() {
+        builder?.discardWorkout()
+        session?.end()
         session = nil
         builder = nil
-        WKInterfaceDevice.current().play(reason.isAutomatic ? .success : .stop)
+        pendingFinish = nil
+        finishPhase = nil
+        isPaused = false
         isRunning = false
+        bleBridge.resumeIfNeeded()
     }
 
     func deleteLastSavedWorkout() async {
         if let effort = lastEffortSample, let workout = lastSavedWorkout {
             if #available(watchOS 11.0, *) {
-                try? await healthStore.unrelateWorkoutEffortSample(effort, from: workout, activity: nil)
+                _ = try? await healthStore.unrelateWorkoutEffortSample(effort, from: workout, activity: nil)
             }
             try? await healthStore.delete(effort)
         }
@@ -337,6 +520,7 @@ final class WorkoutManager: NSObject, ObservableObject {
             try? await healthStore.delete(workout)
         }
         dismissSummary()
+        bleBridge.resumeIfNeeded()
         WKInterfaceDevice.current().play(.click)
     }
 
@@ -344,27 +528,34 @@ final class WorkoutManager: NSObject, ObservableObject {
         lastSummary = nil
         lastSavedWorkout = nil
         lastEffortSample = nil
-        desiredEffortScore = nil
+        effortSaveState = .idle
     }
 
-    func updateSavedEffort(to score: Int) {
-        let clamped = min(max(score, 1), 10)
-        if var summary = lastSummary {
-            summary.effortScore = clamped
-            lastSummary = summary
-        }
-        guard #available(watchOS 11.0, *), lastSavedWorkout != nil else { return }
-        desiredEffortScore = clamped
-        guard !isSyncingEffort else { return }
-        isSyncingEffort = true
-        Task { @MainActor in
-            defer { isSyncingEffort = false }
-            while let target = desiredEffortScore {
-                desiredEffortScore = nil
-                guard let workout = lastSavedWorkout else { break }
-                await persistEffortScore(target, for: workout)
+    /// Done on the Summary: writes the effort score once (if any), then dismisses.
+    /// Returns `false` (and keeps the Summary) when the effort write failed.
+    @discardableResult
+    func completeSummary(effort: Int?) async -> Bool {
+        guard lastSummary != nil, effortSaveState != .saving else { return false }
+        if let effort {
+            if #available(watchOS 11.0, *), let workout = lastSavedWorkout {
+                effortSaveState = .saving
+                let saved = await persistEffortScore(effort, for: workout)
+                guard saved else {
+                    effortSaveState = .failed
+                    WKInterfaceDevice.current().play(.failure)
+                    return false
+                }
             }
         }
+        dismissSummary()
+        bleBridge.resumeIfNeeded()
+        return true
+    }
+
+    /// Leaves the Summary without writing effort (after an effort write failed).
+    func dismissSummaryWithoutEffort() {
+        dismissSummary()
+        bleBridge.resumeIfNeeded()
     }
 
     // MARK: - Session Stop Synchronization
@@ -380,7 +571,7 @@ final class WorkoutManager: NSObject, ObservableObject {
 
             // Safety timeout in case watchOS doesn't deliver .stopped promptly.
             Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
                 if let pending = self?.stopContinuation {
                     self?.stopContinuation = nil
                     pending.resume()
@@ -392,7 +583,11 @@ final class WorkoutManager: NSObject, ObservableObject {
     // MARK: - Auto-Pause / Auto-End Wiring
 
     private func handleIncomingTelemetry(_ telemetry: BikeTelemetry) {
-        guard isRunning, !isEnding else { return }
+        guard isRunning, !isEnding, finishPhase == nil else { return }
+        if telemetry.hasAnyField, linkMonitor.didReceiveValidTelemetry() == .recovered {
+            isBikeLinkLost = false
+            WKInterfaceDevice.current().play(.success)
+        }
         let now = telemetry.receivedAt ?? Date()
         let actions = autoEngine.handleTelemetry(telemetry, now: now)
         applyAutoActions(actions)
@@ -400,13 +595,13 @@ final class WorkoutManager: NSObject, ObservableObject {
     }
 
     private func handleMachineStatus(_ status: FTMSMachineStatusEvent) {
-        guard isRunning, !isEnding else { return }
+        guard isRunning, !isEnding, finishPhase == nil else { return }
         let actions = autoEngine.handleFTMSMachineStatus(status, now: Date())
         applyAutoActions(actions)
     }
 
     private func handleRideLifecycle(_ event: BikeRideLifecycleEvent, isInitialRead: Bool) {
-        guard isRunning, !isEnding else { return }
+        guard isRunning, !isEnding, finishPhase == nil else { return }
         let actions = autoEngine.handleBikeLifecycle(event, isInitialRead: isInitialRead, now: Date())
         applyAutoActions(actions)
     }
@@ -422,8 +617,7 @@ final class WorkoutManager: NSObject, ObservableObject {
                 }
                 if let session, !isPaused {
                     session.pause()
-                    isPaused = true
-                    lastSampleWriteAt = nil
+                    setPaused(true)
                     WKInterfaceDevice.current().play(.stop)
                 }
 
@@ -431,7 +625,7 @@ final class WorkoutManager: NSObject, ObservableObject {
                 lastSampleWriteAt = nil
                 if let session, isPaused {
                     session.resume()
-                    isPaused = false
+                    setPaused(false)
                     WKInterfaceDevice.current().play(.start)
                 }
 
@@ -489,93 +683,55 @@ final class WorkoutManager: NSObject, ObservableObject {
             distanceMeters += batch.deltaMeters
             allSamples.append(contentsOf: batch.samples)
         }
-        if !allSamples.isEmpty, let builder {
-            builder.add(allSamples) { _, _ in }
-        }
+        addSamples(allSamples)
     }
 
-    /// Estimates a 1–10 Apple Fitness Effort score from heart rate reserve/max %, power fallback, and ride length.
-    private func estimateEffortScore(
-        durationSeconds: TimeInterval,
-        avgHeartRate: Int?,
-        maxHeartRate: Int?,
-        avgWatts: Int?
-    ) -> Int {
-        var score: Int
-        if let avgHr = avgHeartRate, avgHr > 0 {
-            let estimatedMaxHr = estimatedUserMaxHeartRate()
-            let avgPct = Double(avgHr) / estimatedMaxHr
-            let peakPct = Double(max(avgHr, maxHeartRate ?? avgHr)) / estimatedMaxHr
-            let intensity = 0.85 * avgPct + 0.15 * peakPct
-
-            switch intensity {
-            case ..<0.55: score = 2
-            case ..<0.62: score = 3
-            case ..<0.68: score = 4
-            case ..<0.74: score = 5
-            case ..<0.80: score = 6
-            case ..<0.85: score = 7
-            case ..<0.90: score = 8
-            case ..<0.94: score = 9
-            default:      score = 10
+    /// Adds samples to the live builder and counts failures for the Summary note.
+    private func addSamples(_ samples: [HKSample]) {
+        guard !samples.isEmpty, let builder else { return }
+        builder.add(samples) { [weak self] success, _ in
+            guard !success else { return }
+            Task { @MainActor in
+                self?.measurementWriteFailures += 1
             }
-        } else if let watts = avgWatts, watts > 0 {
-            switch watts {
-            case ..<80:  score = 3
-            case ..<120: score = 4
-            case ..<160: score = 5
-            case ..<200: score = 6
-            case ..<240: score = 7
-            default:     score = 8
-            }
-        } else {
-            score = 5
         }
-
-        if durationSeconds >= 45 * 60, (4...8).contains(score) {
-            score += 1
-        } else if durationSeconds < 5 * 60, score > 3 {
-            score -= 1
-        }
-        return min(max(score, 1), 10)
     }
 
     private func estimatedUserMaxHeartRate() -> Double {
-        if let dob = try? healthStore.dateOfBirthComponents(),
-           let birthDate = Calendar.current.date(from: dob),
-           let years = Calendar.current.dateComponents([.year], from: birthDate, to: Date()).year,
-           (15...95).contains(years) {
-            // Tanaka formula (208 - 0.7 * age)
-            return min(max(208.0 - 0.7 * Double(years), 150.0), 205.0)
-        }
-        return 185.0
+        let dob = (try? healthStore.dateOfBirthComponents()).flatMap { Calendar.current.date(from: $0) }
+        return EffortEstimator.maxHeartRate(ageYears: EffortEstimator.ageYears(birthDate: dob))
     }
 
+    /// Writes the effort sample, replacing any previous one only after the new one is saved and
+    /// related, so a failed write never leaves the workout with no effort at all.
     @available(watchOS 11.0, *)
-    private func persistEffortScore(_ score: Int, for workout: HKWorkout) async {
-        let clamped = min(max(score, 1), 10)
-        let effortType = HKQuantityType(.workoutEffortScore)
-        let quantity = HKQuantity(unit: .appleEffortScore(), doubleValue: Double(clamped))
+    private func persistEffortScore(_ score: Int, for workout: HKWorkout) async -> Bool {
+        let clamped = EffortEstimator.clamp(score)
         let newSample = HKQuantitySample(
-            type: effortType,
-            quantity: quantity,
+            type: HKQuantityType(.workoutEffortScore),
+            quantity: HKQuantity(unit: .appleEffortScore(), doubleValue: Double(clamped)),
             start: workout.startDate,
             end: workout.endDate
         )
-
-        if let previous = lastEffortSample {
-            try? await healthStore.unrelateWorkoutEffortSample(previous, from: workout, activity: nil)
-            try? await healthStore.delete(previous)
-            lastEffortSample = nil
-        }
+        let previous = lastEffortSample
 
         do {
             try await healthStore.save(newSample)
-            try await healthStore.relateWorkoutEffortSample(newSample, with: workout, activity: nil)
-            lastEffortSample = newSample
         } catch {
-            // Leave ride saved cleanly if effort write permission wasn't granted.
+            return false
         }
+        do {
+            try await healthStore.relateWorkoutEffortSample(newSample, with: workout, activity: nil)
+        } catch {
+            try? await healthStore.delete(newSample)
+            return false
+        }
+        lastEffortSample = newSample
+        if let previous {
+            _ = try? await healthStore.unrelateWorkoutEffortSample(previous, from: workout, activity: nil)
+            try? await healthStore.delete(previous)
+        }
+        return true
     }
 
     private func startElapsedTimer() {
@@ -583,9 +739,21 @@ final class WorkoutManager: NSObject, ObservableObject {
         elapsedTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, let builder = self.builder, self.isRunning, !self.isEnding else { return }
+                let now = Date()
                 self.elapsedSeconds = builder.elapsedTime
+                if let lastHr = self.lastHeartRateAt,
+                   now.timeIntervalSince(lastHr) > BikeBleBridge.heartRateStaleSeconds {
+                    if self.isHeartRateFresh { self.isHeartRateFresh = false }
+                }
+                if !self.bleBridge.isConnected {
+                    self.lastSampleWriteAt = nil
+                }
+                if self.linkMonitor.tick(isConnected: self.bleBridge.isConnected, isPaused: self.isPaused, now: now) == .lost {
+                    self.isBikeLinkLost = true
+                    WKInterfaceDevice.current().play(.retry)
+                }
                 let actions = self.autoEngine.tick(
-                    now: Date(),
+                    now: now,
                     isConnected: self.bleBridge.isConnected,
                     lastPacketAt: self.bleBridge.lastTelemetryPacketAt
                 )
@@ -598,39 +766,41 @@ final class WorkoutManager: NSObject, ObservableObject {
         }
     }
 
+    /// Writes only fields the bike actually reported (fresh); never fabricates 0 W / 0 RPM.
     private func recordBikeTelemetry(_ t: BikeTelemetry) {
-        guard isRunning, !isPaused, let builder else { return }
+        guard isRunning, !isPaused, builder != nil else { return }
         let now = Date()
         if let last = lastSampleWriteAt, now.timeIntervalSince(last) < 0.9 {
             return
         }
-        let dt = lastSampleWriteAt.map { min(5.0, now.timeIntervalSince($0)) } ?? 1.0
+        let dt = lastSampleWriteAt.map { min(3.0, now.timeIntervalSince($0)) } ?? 1.0
         let intervalStart = now.addingTimeInterval(-dt)
         lastSampleWriteAt = now
 
         var samples: [HKSample] = []
         var sampleWatts: Double? = nil
-        if t.hasWatts && t.watts >= 0 {
-            sampleWatts = t.watts
+        if let watts = t.watts {
+            sampleWatts = watts
             samples.append(HKQuantitySample(
                 type: HKQuantityType(.cyclingPower),
-                quantity: HKQuantity(unit: .watt(), doubleValue: t.watts),
+                quantity: HKQuantity(unit: .watt(), doubleValue: watts),
                 start: intervalStart,
                 end: now
             ))
         }
-        if t.hasCadence && t.cadenceRpm >= 0 {
+        if let rpm = t.cadenceRpm {
             let rpmUnit = HKUnit.count().unitDivided(by: .minute())
             samples.append(HKQuantitySample(
                 type: HKQuantityType(.cyclingCadence),
-                quantity: HKQuantity(unit: rpmUnit, doubleValue: t.cadenceRpm),
+                quantity: HKQuantity(unit: rpmUnit, doubleValue: rpm),
                 start: intervalStart,
                 end: now
             ))
         }
-        let speedMps = t.hasSpeed ? max(0, t.speedKmh / 3.6) : 0
         var deltaMeters: Double = 0
-        if speedMps > 0 {
+        if let kmh = t.speedKmh {
+            hasDistanceData = true
+            let speedMps = max(0, kmh / 3.6)
             let mpsUnit = HKUnit.meter().unitDivided(by: .second())
             samples.append(HKQuantitySample(
                 type: HKQuantityType(.cyclingSpeed),
@@ -638,13 +808,15 @@ final class WorkoutManager: NSObject, ObservableObject {
                 start: intervalStart,
                 end: now
             ))
-            deltaMeters = speedMps * dt
-            samples.append(HKQuantitySample(
-                type: HKQuantityType(.distanceCycling),
-                quantity: HKQuantity(unit: .meter(), doubleValue: deltaMeters),
-                start: intervalStart,
-                end: now
-            ))
+            if speedMps > 0 {
+                deltaMeters = speedMps * dt
+                samples.append(HKQuantitySample(
+                    type: HKQuantityType(.distanceCycling),
+                    quantity: HKQuantity(unit: .meter(), doubleValue: deltaMeters),
+                    start: intervalStart,
+                    end: now
+                ))
+            }
         }
 
         // Lazy-buffer zero-activity samples while approaching auto-pause so confirmed pauses drop the idle tail.
@@ -663,9 +835,7 @@ final class WorkoutManager: NSObject, ObservableObject {
             if watts > maxWattsSeen { maxWattsSeen = watts }
         }
         distanceMeters += deltaMeters
-        if !samples.isEmpty {
-            builder.add(samples) { _, _ in }
-        }
+        addSamples(samples)
     }
 }
 
@@ -683,8 +853,20 @@ extension WorkoutManager: HKWorkoutSessionDelegate {
                     pending.resume()
                 }
             }
-            if self.session === workoutSession {
-                self.isPaused = (toState == .paused)
+            guard self.session === workoutSession, self.isRunning else { return }
+            switch toState {
+            case .paused:
+                if !self.isEnding { self.setPaused(true) }
+            case .running:
+                if !self.isEnding { self.setPaused(false) }
+            case .ended:
+                // watchOS ended the session without us asking: save what was recorded, visibly.
+                if !self.isEnding, self.finishPhase == nil {
+                    self.liveIssue = "watchOS ended the workout"
+                    await self.endRide(save: true, reason: .sessionEnded)
+                }
+            default:
+                break
             }
         }
     }
@@ -699,7 +881,12 @@ extension WorkoutManager: HKWorkoutSessionDelegate {
 
     nonisolated func workoutSession(_ workoutSession: HKWorkoutSession, didFailWithError error: Error) {
         Task { @MainActor in
-            self.errorMessage = error.localizedDescription
+            if self.isRunning {
+                self.liveIssue = "Workout error: \(error.localizedDescription)"
+                WKInterfaceDevice.current().play(.failure)
+            } else {
+                self.errorMessage = error.localizedDescription
+            }
             if let pending = self.stopContinuation {
                 self.stopContinuation = nil
                 pending.resume()
@@ -725,13 +912,17 @@ extension WorkoutManager: HKLiveWorkoutBuilderDelegate {
                     if let val = stats?.mostRecentQuantity()?.doubleValue(for: bpmUnit) {
                         let bpm = Int(val.rounded())
                         self.heartRateBpm = bpm
-                        // Exclude paused HR from ride summary averages, while still forwarding live BPM to the bike.
-                        if bpm > 0 && self.isRunning && !self.isPaused {
+                        if bpm > 0 {
+                            self.lastHeartRateAt = Date()
+                            self.isHeartRateFresh = true
+                        }
+                        // Exclude paused HR from averages and never forward it to the bike while paused.
+                        if bpm > 0 && self.isRunning && !self.isPaused && !self.isEnding {
                             self.hrSum += bpm
                             self.hrCount += 1
                             if bpm > self.maxHrSeen { self.maxHrSeen = bpm }
+                            self.bleBridge.sendHeartRate(bpm)
                         }
-                        self.bleBridge.sendHeartRate(bpm)
                     }
                 case HKQuantityType(.activeEnergyBurned):
                     if let val = stats?.sumQuantity()?.doubleValue(for: .kilocalorie()) {

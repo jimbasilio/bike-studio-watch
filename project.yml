@@ -1,18 +1,19 @@
 name: BikeStudioWatch
 options:
-  bundleIdPrefix: io.github.jimbasilio
   deploymentTarget:
     watchOS: "10.0"
   xcodeVersion: "16.0"
+# Base.xcconfig (committed) sets DEVELOPMENT_TEAM and PRODUCT_BUNDLE_IDENTIFIER defaults and
+# optionally includes your gitignored Local.xcconfig. Keep PRODUCT_BUNDLE_IDENTIFIER and
+# DEVELOPMENT_TEAM out of `settings` below, or they would silently override Local.xcconfig.
 configFiles:
-  Debug: Local.xcconfig
-  Release: Local.xcconfig
+  Debug: Base.xcconfig
+  Release: Base.xcconfig
 settings:
   base:
     SWIFT_VERSION: "5.9"
     CODE_SIGN_STYLE: Automatic
     ENABLE_USER_SCRIPT_SANDBOXING: YES
-    PRODUCT_BUNDLE_IDENTIFIER: io.github.jimbasilio.bikestudiowatch
 targets:
   BikeStudioWatch:
     type: application

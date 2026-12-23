@@ -7,13 +7,9 @@ func assertEqual<T: Equatable>(_ actual: T, _ expected: T, _ label: String) {
 func makeTelemetry(cadence: Double?, watts: Double?, at date: Date) -> BikeTelemetry {
     BikeTelemetry(
         speedKmh: (cadence ?? 0) > 0 ? 30.0 : 0.0,
-        cadenceRpm: cadence ?? 0,
+        cadenceRpm: cadence,
         resistance: 40,
-        watts: watts ?? 0,
-        hasSpeed: true,
-        hasCadence: cadence != nil,
-        hasResistance: true,
-        hasWatts: watts != nil,
+        watts: watts,
         receivedAt: date
     )
 }

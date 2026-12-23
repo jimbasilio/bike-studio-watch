@@ -25,12 +25,12 @@
     <key>WKWatchOnly</key>
     <true/>
     <key>NSBluetoothAlwaysUsageDescription</key>
-    <string>Connects directly to your indoor bike (such as a Peloton running Grupetto or any Bluetooth FTMS bike) to send live heart rate and record cycling power, cadence, speed, and distance.</string>
+    <string>Connects directly to your indoor bike (a Peloton running Grupetto, or any Bluetooth FTMS or Cycling Power bike) to read power, cadence, speed, and resistance, and, during rides, to send your live heart rate to the bike. The bike's name, Bluetooth identifier, and Grupetto serial are stored only on this watch so it can reconnect.</string>
     <key>NSHealthShareUsageDescription</key>
-    <string>Reads live heart rate and active calories during your indoor cycling workout.</string>
+    <string>Reads heart rate and active energy during your ride, and your date of birth to estimate your maximum heart rate for the Effort score. Also reads cycling power, cadence, speed, distance, and Effort samples. During rides, live heart rate is also sent over Bluetooth to your connected bike. Health data is never uploaded anywhere.</string>
     <key>NSHealthUpdateUsageDescription</key>
-    <string>Saves your indoor cycling workout with heart rate, power, cadence, speed, distance, and active calories to Apple Health.</string>
-    <key>UIBackgroundModes</key>
+    <string>Saves each indoor cycling workout to Apple Health with heart rate, active energy, cycling power, cadence, speed, distance, and your Effort rating.</string>
+    <key>WKBackgroundModes</key>
     <array>
         <string>workout-processing</string>
     </array>

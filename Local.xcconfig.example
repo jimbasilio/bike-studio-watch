@@ -1,2 +1,14 @@
-// Copy to Local.xcconfig (gitignored) and set your Apple Team ID.
+// Local.xcconfig: your personal signing settings (gitignored, never committed).
+//
+//   cp Local.xcconfig.example Local.xcconfig
+//
+// Then replace both values below. Base.xcconfig includes this file automatically.
+
+// 10-character Apple Developer Team ID:
+// https://developer.apple.com/account → Membership details → Team ID
 DEVELOPMENT_TEAM = YOUR_TEAM_ID
+
+// A bundle ID unique to you (reverse-DNS, letters/numbers/dots/hyphens only).
+// Required: the default io.github.jimbasilio.bikestudiowatch is already registered
+// to another team, so Xcode can't sign it under yours.
+PRODUCT_BUNDLE_IDENTIFIER = com.yourname.bikestudiowatch

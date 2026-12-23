@@ -45,10 +45,46 @@ func runFTMSParserTests() {
     assertEqual(speedOnly.hasSpeed, true, "speedOnly.hasSpeed")
     assertEqual(speedOnly.hasCadence, false, "speedOnly.hasCadence")
     assertEqual(speedOnly.hasWatts, false, "speedOnly.hasWatts")
+    // Omitted fields are nil — never fabricated 0 RPM / 0 W / 0 RES.
+    assertEqual(speedOnly.cadenceRpm, nil, "speedOnly.cadenceRpm is nil")
+    assertEqual(speedOnly.watts, nil, "speedOnly.watts is nil")
+    assertEqual(speedOnly.resistance, nil, "speedOnly.resistance is nil")
+    assertEqual(speedOnly.hasAnyField, true, "speedOnly.hasAnyField")
+
+    // More Data bit set (no speed) + Instantaneous Power present with a genuine 0 W.
+    // flags = MoreData(1<<0) | InstantaneousPower(1<<6) = 0x0041
+    let zeroPower = FTMSParser.parseIndoorBikeData(Data([0x41, 0x00, 0x00, 0x00]), receivedAt: now)!
+    assertEqual(zeroPower.watts, 0.0, "genuine 0 W preserved")
+    assertEqual(zeroPower.speedKmh, nil, "More Data bit means no speed field")
+    assertEqual(zeroPower.cadenceRpm, nil, "zeroPower.cadence nil")
+    assertEqual(zeroPower.resistance, nil, "zeroPower.resistance nil")
+
+    // Genuine 0 cadence and 0 resistance stay 0 when flagged present (no speed: bit 0 set).
+    // flags = MoreData | Cadence(1<<2) | Resistance(1<<5) = 0x0025
+    let zeroCadence = FTMSParser.parseIndoorBikeData(Data([0x25, 0x00, 0x00, 0x00, 0x00, 0x00]), receivedAt: now)!
+    assertEqual(zeroCadence.cadenceRpm, 0.0, "genuine 0 RPM preserved")
+    assertEqual(zeroCadence.resistance, 0, "genuine 0 RES preserved")
+    assertEqual(zeroCadence.watts, nil, "zeroCadence.watts nil when power flag omitted")
+
+    // Flags only (More Data set, nothing else): a packet with no measurement fields at all.
+    let empty = FTMSParser.parseIndoorBikeData(Data([0x01, 0x00]), receivedAt: now)!
+    assertEqual(empty.hasAnyField, false, "flags-only packet has no fields")
+    assertEqual(empty, BikeTelemetry(receivedAt: now), "flags-only packet is all nil")
+
+    // Flag claims power but the payload is truncated: field stays nil rather than 0.
+    let truncatedPower = FTMSParser.parseIndoorBikeData(Data([0x41, 0x00, 0x05]), receivedAt: now)!
+    assertEqual(truncatedPower.watts, nil, "truncated power field is nil")
+
+    // Negative FTMS power clamps to 0 (still a reported value).
+    let negativePower = FTMSParser.parseIndoorBikeData(Data([0x41, 0x00, 0xF6, 0xFF]), receivedAt: now)!
+    assertEqual(negativePower.watts, 0.0, "negative power clamps to 0")
 
     // Cycling Power 0x2A63 fallback (flags=0x0000, power=215W)
     let cpBytes: [UInt8] = [0x00, 0x00, 215, 0x00]
     assertEqual(FTMSParser.parseCyclingPowerWatts(Data(cpBytes)), 215.0, "cpWatts")
+    // Instantaneous Power is mandatory in 0x2A63, so a reported 0 W is genuine.
+    assertEqual(FTMSParser.parseCyclingPowerWatts(Data([0x00, 0x00, 0x00, 0x00])), 0.0, "cp genuine 0 W")
+    assertEqual(FTMSParser.parseCyclingPowerWatts(Data([0x00, 0x00, 0x10])), nil, "cp truncated is nil")
 
     // Truncated packet returns nil
     assertEqual(FTMSParser.parseIndoorBikeData(Data([0x00])) == nil, true, "truncated")
