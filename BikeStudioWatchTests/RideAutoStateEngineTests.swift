@@ -102,7 +102,7 @@ func runRideAutoStateEngineTests() {
         assertEqual(engine.handleTelemetry(makeTelemetry(cadence: 90, watts: 200, at: t0.addingTimeInterval(3601)), now: t0.addingTimeInterval(3601)), [], "never auto-resumes manual pause")
     }
 
-    // 4. Phase 2: Stale retained FINISHED ignored; live ACTIVE -> FINISHED triggers 15s countdown & auto-save; pedal cancels
+    // 4. Phase 2: Stale retained FINISHED ignored; live ACTIVE -> FINISHED triggers 15s countdown & auto-save
     do {
         let engine = RideAutoStateEngine(settings: RideAutoSettings(autoPauseEnabled: true, autoEndMinutes: 5, followBikeFinish: true))
         let staleFinish = BikeRideLifecycleEvent(version: 1, state: .finished, rideId: 99, sequence: 4)
@@ -123,30 +123,44 @@ func runRideAutoStateEngineTests() {
         assertEqual(finishActions, [.pauseSession(dropPendingZeroSamples: false), .playNudgeHaptic], "immediate pause + haptic on bike finish")
         assertEqual(engine.state.isBikeFinishCountdown, true, "entered countdown")
 
+        // Spin-down / post-ride pedaling during countdown must NOT cancel an explicit bike finish
+        for sec in 101...114 {
+            let pedalActions = engine.handleTelemetry(
+                makeTelemetry(cadence: 65, watts: 110, at: t0.addingTimeInterval(Double(sec))),
+                now: t0.addingTimeInterval(Double(sec))
+            )
+            assertEqual(pedalActions, [], "pedaling sec \(sec) must not cancel bike finish")
+            assertEqual(engine.state.isBikeFinishCountdown, true, "still in bike finish countdown at sec \(sec)")
+        }
+
         // Countdown completes after 15s
-        assertEqual(engine.tick(now: t0.addingTimeInterval(114), isConnected: true, lastPacketAt: t0.addingTimeInterval(100)), [], "not finished at 14s")
-        assertEqual(engine.tick(now: t0.addingTimeInterval(115), isConnected: true, lastPacketAt: t0.addingTimeInterval(100)), [.finishAndSave(reason: .bikeFinished)], "auto-saved at 15s")
+        assertEqual(engine.tick(now: t0.addingTimeInterval(114), isConnected: true, lastPacketAt: t0.addingTimeInterval(114)), [], "not finished at 14s")
+        assertEqual(engine.tick(now: t0.addingTimeInterval(115), isConnected: true, lastPacketAt: t0.addingTimeInterval(114)), [.finishAndSave(reason: .bikeFinished)], "auto-saved at 15s")
     }
 
-    // 5. Pedaling during bike-finish countdown cancels cleanly and ignores duplicate finish for same ride
+    // 5. Explicit "Keep Riding" cancels bike-finish countdown and ignores duplicate finish for same ride
     do {
         let engine = RideAutoStateEngine(settings: RideAutoSettings(autoPauseEnabled: true, autoEndMinutes: 5, followBikeFinish: true))
         engine.startWorkout(at: t0)
         for sec in 1...11 {
             _ = engine.handleTelemetry(makeTelemetry(cadence: 80, watts: 150, at: t0.addingTimeInterval(Double(sec))), now: t0.addingTimeInterval(Double(sec)))
         }
-        _ = engine.handleBikeLifecycle(BikeRideLifecycleEvent(version: 1, state: .active, rideId: 200, sequence: 1), isInitialRead: false, now: t0.addingTimeInterval(12))
+        // Even if ACTIVE was missed, FINISHED still records rideId so Keep Riding ignores duplicates
         _ = engine.handleBikeLifecycle(BikeRideLifecycleEvent(version: 1, state: .finished, rideId: 200, sequence: 2), isInitialRead: false, now: t0.addingTimeInterval(20))
         assertEqual(engine.state.isBikeFinishCountdown, true, "countdown active")
 
-        // Rider keeps pedaling for cooldown -> cancels
-        _ = engine.handleTelemetry(makeTelemetry(cadence: 70, watts: 120, at: t0.addingTimeInterval(22)), now: t0.addingTimeInterval(22))
-        let cancelActions = engine.handleTelemetry(makeTelemetry(cadence: 72, watts: 125, at: t0.addingTimeInterval(24.1)), now: t0.addingTimeInterval(24.1))
-        assertEqual(cancelActions, [.resumeSession], "pedaling canceled bike finish")
+        // Spin-down pedaling stays in countdown
+        assertEqual(engine.handleTelemetry(makeTelemetry(cadence: 70, watts: 120, at: t0.addingTimeInterval(22)), now: t0.addingTimeInterval(22)), [], "spin-down does not cancel")
+        assertEqual(engine.handleTelemetry(makeTelemetry(cadence: 72, watts: 125, at: t0.addingTimeInterval(25)), now: t0.addingTimeInterval(25)), [], "continued pedaling does not cancel")
+        assertEqual(engine.state.isBikeFinishCountdown, true, "still in countdown until explicit Keep Riding")
+
+        // Rider explicitly taps "Keep Riding" -> cancels cleanly
+        let cancelActions = engine.cancelBikeFinish(now: t0.addingTimeInterval(26))
+        assertEqual(cancelActions, [.resumeSession], "Keep Riding canceled bike finish")
         assertEqual(engine.state, .riding, "resumed riding")
 
         // Re-reading same rideId finish (even with higher seq) stays ignored
-        let reFinish = engine.handleBikeLifecycle(BikeRideLifecycleEvent(version: 1, state: .finished, rideId: 200, sequence: 3), isInitialRead: false, now: t0.addingTimeInterval(26))
+        let reFinish = engine.handleBikeLifecycle(BikeRideLifecycleEvent(version: 1, state: .finished, rideId: 200, sequence: 3), isInitialRead: false, now: t0.addingTimeInterval(27))
         assertEqual(reFinish, [], "ignored cancelled rideId finish")
     }
 

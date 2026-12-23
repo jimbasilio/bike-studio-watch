@@ -292,17 +292,8 @@ final class RideAutoStateEngine {
             return []
 
         case .bikeFinishCountdown:
-            // Sustained pedaling cancels a bike-triggered finish countdown (e.g. cooldown / second class).
-            if credible {
-                if resumePedalSince == nil {
-                    resumePedalSince = now
-                }
-                if let rSince = resumePedalSince, now.timeIntervalSince(rSince) >= 2.0 {
-                    return cancelBikeFinish(now: now)
-                }
-            } else {
-                resumePedalSince = nil
-            }
+            // Explicit bike finish must never be cancelled by spin-down or post-ride pedaling;
+            // only tapping "Keep Riding" cancels the countdown.
             return []
 
         case .inactive, .manualPaused:
@@ -430,6 +421,9 @@ final class RideAutoStateEngine {
             }
             if let tracked = trackedRideId, tracked != 0, event.rideId != 0, event.rideId != tracked {
                 return []
+            }
+            if event.rideId != 0 {
+                trackedRideId = event.rideId
             }
             // Never auto-delete on discard; both pause and ask/auto-save safely.
             return enterBikeFinishCountdown(
