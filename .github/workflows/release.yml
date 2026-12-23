@@ -86,12 +86,7 @@ jobs:
       - name: Run standalone Swift unit tests
         run: ./scripts/run-tests.sh
 
-      - name: Create CI Local.xcconfig stub
-        run: |
-          if [[ ! -f Local.xcconfig ]]; then
-            printf 'DEVELOPMENT_TEAM =\n' > Local.xcconfig
-          fi
-
+      # Builds the clean checkout as-is: Base.xcconfig only optionally includes Local.xcconfig.
       - name: Build watchOS Simulator Debug target
         run: |
           xcodebuild \
@@ -118,4 +113,4 @@ jobs:
           prerelease: ${{ needs.verify.outputs.prerelease }}
           make_latest: ${{ needs.verify.outputs.make_latest }}
           body: |
-            Source release for watchOS. Apple Watch apps cannot be sideloaded from GitHub Releases; build and install with Xcode using your Apple Developer Team ID (see [Building & Installing](https://github.com/jimbasilio/bike-studio-watch#building--installing)).
+            Source release for watchOS. Apple Watch apps cannot be sideloaded from GitHub Releases; build and install with Xcode using your Apple Developer Team ID (see [Install on Your Watch](https://github.com/jimbasilio/bike-studio-watch#install-on-your-watch)).

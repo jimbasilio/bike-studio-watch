@@ -5,6 +5,8 @@ enum RideEndReason: Equatable {
     case autoInactivity(minutes: Int)
     case bikeFinished
     case bikeDisconnected(minutes: Int)
+    /// watchOS ended the workout session unexpectedly; the ride was saved instead of being lost.
+    case sessionEnded
 
     var isAutomatic: Bool {
         self != .manual
@@ -20,6 +22,8 @@ enum RideEndReason: Equatable {
             return "Auto-saved · Ride ended on bike"
         case .bikeDisconnected(let minutes):
             return "Auto-saved · Bike disconnected \(minutes)m"
+        case .sessionEnded:
+            return "Saved · watchOS ended the workout"
         }
     }
 }
@@ -460,22 +464,19 @@ final class RideAutoStateEngine {
     // MARK: - Helpers
 
     private func isCrediblePedaling(_ t: BikeTelemetry) -> Bool {
-        if t.hasCadence && t.cadenceRpm >= Self.credibleCadenceRpm { return true }
-        if t.hasWatts && t.watts >= Self.credibleWatts { return true }
+        if let rpm = t.cadenceRpm, rpm >= Self.credibleCadenceRpm { return true }
+        if let watts = t.watts, watts >= Self.credibleWatts { return true }
         return false
     }
 
+    /// Only fields the bike actually reported can verify a stop; missing fields never imply zero.
     private func isVerifiedZero(_ t: BikeTelemetry) -> Bool {
-        if t.hasCadence && t.hasWatts {
-            return t.cadenceRpm <= 0 && t.watts <= 0
+        switch (t.cadenceRpm, t.watts) {
+        case let (rpm?, watts?): return rpm <= 0 && watts <= 0
+        case let (rpm?, nil): return rpm <= 0
+        case let (nil, watts?): return watts <= 0
+        case (nil, nil): return false
         }
-        if t.hasCadence {
-            return t.cadenceRpm <= 0
-        }
-        if t.hasWatts {
-            return t.watts <= 0
-        }
-        return false
     }
 
     private func endDeadline(from pausedSince: Date) -> Date? {

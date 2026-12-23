@@ -59,12 +59,7 @@ jobs:
           fi
           echo "Verified MARKETING_VERSION=$YML_VER (build $YML_BUILD) across project.yml and project.pbxproj"
 
-      - name: Create CI Local.xcconfig stub
-        run: |
-          if [[ ! -f Local.xcconfig ]]; then
-            printf 'DEVELOPMENT_TEAM =\n' > Local.xcconfig
-          fi
-
+      # Builds the clean checkout as-is: Base.xcconfig only optionally includes Local.xcconfig.
       - name: Build watchOS Simulator Debug target
         run: |
           xcodebuild \

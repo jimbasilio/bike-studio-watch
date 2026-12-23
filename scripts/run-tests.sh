@@ -21,15 +21,37 @@ run_suite() {
   "$suite_dir/$name"
 }
 
-run_suite "FTMSParserTests" \
-  "$REPO_ROOT/BikeStudioWatchTests/FTMSParserTests.swift" \
-  "$REPO_ROOT/BikeStudioWatch/FTMSParser.swift"
+SRC="$REPO_ROOT/BikeStudioWatch"
+TESTS="$REPO_ROOT/BikeStudioWatchTests"
 
-if [[ -f "$REPO_ROOT/BikeStudioWatchTests/RideAutoStateEngineTests.swift" ]]; then
-  run_suite "RideAutoStateEngineTests" \
-    "$REPO_ROOT/BikeStudioWatchTests/RideAutoStateEngineTests.swift" \
-    "$REPO_ROOT/BikeStudioWatch/FTMSParser.swift" \
-    "$REPO_ROOT/BikeStudioWatch/RideAutoStateEngine.swift"
-else
-  echo "NOTE: RideAutoStateEngineTests.swift not present on this branch (skipping)"
-fi
+run_suite "FTMSParserTests" \
+  "$TESTS/FTMSParserTests.swift" \
+  "$SRC/FTMSParser.swift"
+
+run_suite "RideAutoStateEngineTests" \
+  "$TESTS/RideAutoStateEngineTests.swift" \
+  "$SRC/FTMSParser.swift" \
+  "$SRC/RideAutoStateEngine.swift"
+
+run_suite "LiveTelemetryTests" \
+  "$TESTS/LiveTelemetryTests.swift" \
+  "$SRC/FTMSParser.swift" \
+  "$SRC/LiveTelemetry.swift"
+
+run_suite "BikeIdentityTests" \
+  "$TESTS/BikeIdentityTests.swift" \
+  "$SRC/BikeIdentity.swift"
+
+run_suite "SelfCancelledLinksTests" \
+  "$TESTS/SelfCancelledLinksTests.swift" \
+  "$SRC/SelfCancelledLinks.swift"
+
+run_suite "EffortEstimatorTests" \
+  "$TESTS/EffortEstimatorTests.swift" \
+  "$SRC/EffortEstimator.swift"
+
+run_suite "RideFormattingTests" \
+  "$TESTS/RideFormattingTests.swift" \
+  "$SRC/RideFormatting.swift"
+
+echo "==> All test suites passed"

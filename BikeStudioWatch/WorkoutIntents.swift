@@ -44,26 +44,44 @@ struct StartRideIntent: StartWorkoutIntent {
         )
     }
 
+    /// First-ever launch with no saved bike opens bike selection instead of starting an unconnected
+    /// ride. The Action Button is only re-mapped to Pause once the workout is confirmed running.
+    @MainActor
     func perform() async throws -> some IntentResult {
-        await WorkoutManager.shared.startRide()
-        return .result(actionButtonIntent: PauseRideIntent())
+        let isRunning = await WorkoutManager.shared.startRideFromIntent()
+        if isRunning {
+            return .result(actionButtonIntent: PauseRideIntent())
+        }
+        return .result()
     }
 }
 
 struct PauseRideIntent: PauseWorkoutIntent {
     static var title: LocalizedStringResource = "Pause Ride"
 
+    @MainActor
     func perform() async throws -> some IntentResult {
-        await WorkoutManager.shared.pause()
-        return .result(actionButtonIntent: ResumeRideIntent())
+        let manager = WorkoutManager.shared
+        manager.pause()
+        guard manager.isRunning else { return .result() }
+        if manager.isPaused {
+            return .result(actionButtonIntent: ResumeRideIntent())
+        }
+        return .result(actionButtonIntent: PauseRideIntent())
     }
 }
 
 struct ResumeRideIntent: ResumeWorkoutIntent {
     static var title: LocalizedStringResource = "Resume Ride"
 
+    @MainActor
     func perform() async throws -> some IntentResult {
-        await WorkoutManager.shared.resume()
+        let manager = WorkoutManager.shared
+        manager.resume()
+        guard manager.isRunning else { return .result() }
+        if manager.isPaused {
+            return .result(actionButtonIntent: ResumeRideIntent())
+        }
         return .result(actionButtonIntent: PauseRideIntent())
     }
 }

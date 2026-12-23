@@ -1,0 +1,15 @@
+// Base.xcconfig: committed build defaults shared by Debug and Release.
+//
+// Don't put personal values here. Copy Local.xcconfig.example to Local.xcconfig
+// (gitignored) and set your own Apple Team ID and bundle identifier there; anything
+// in Local.xcconfig overrides the defaults below.
+
+// Empty Team ID: a fresh checkout still builds for the watchOS Simulator.
+DEVELOPMENT_TEAM =
+
+// The maintainer's bundle ID. Apple bundle IDs are unique across all teams, so to
+// install on your own watch, set a different PRODUCT_BUNDLE_IDENTIFIER in Local.xcconfig.
+PRODUCT_BUNDLE_IDENTIFIER = io.github.jimbasilio.bikestudiowatch
+
+// Optional include (`?`): builds succeed whether or not Local.xcconfig exists.
+#include? "Local.xcconfig"
