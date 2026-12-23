@@ -28,6 +28,19 @@ struct ContentView: View {
             && workout.errorMessage == nil
     }
 
+    private var endSummaryLine: String {
+        var parts = [formatRideDuration(workout.elapsedSeconds), RideFormatting.calories(workout.activeCalories)]
+        if workout.hasDistanceData {
+            parts.append(RideFormatting.distance(meters: workout.distanceMeters))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func clearEndDialogs() {
+        confirmEnd = false
+        confirmDiscard = false
+    }
+
     var body: some View {
         Group {
             if let phase = workout.finishPhase {
@@ -59,8 +72,7 @@ struct ContentView: View {
                         ControlsPage(
                             workout: workout,
                             ble: ble,
-                            confirmEnd: $confirmEnd,
-                            confirmDiscard: $confirmDiscard,
+                            onRequestEnd: { confirmEnd = true },
                             onShowMetrics: { withAnimation(.snappy) { ridePage = .metrics } }
                         )
                         .tag(RidePage.controls)
@@ -73,6 +85,7 @@ struct ContentView: View {
                     }
                     .tabViewStyle(.page(indexDisplayMode: .automatic))
                     .onAppear {
+                        clearEndDialogs()
                         #if DEBUG
                         switch BikeStudioWatchApp.requestedDemoScreen {
                         case "controls":
@@ -93,6 +106,36 @@ struct ContentView: View {
                             ridePage = .metrics
                         }
                     }
+                    .confirmationDialog("End this ride?", isPresented: $confirmEnd, titleVisibility: .visible) {
+                        Button("Save Ride") {
+                            confirmEnd = false
+                            Task { await workout.endRide(save: true) }
+                        }
+                        Button("Discard Ride…", role: .destructive) {
+                            confirmEnd = false
+                            // Present the second, explicit confirmation once this dialog has dismissed.
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                                guard workout.isRunning, workout.finishPhase == nil, workout.autoEndBanner == nil else {
+                                    return
+                                }
+                                confirmDiscard = true
+                            }
+                        }
+                        Button("Keep Riding", role: .cancel) {}
+                    } message: {
+                        Text(endSummaryLine)
+                    }
+                    .confirmationDialog(
+                        "Discard \(formatRideDuration(workout.elapsedSeconds)) ride? This can't be undone.",
+                        isPresented: $confirmDiscard,
+                        titleVisibility: .visible
+                    ) {
+                        Button("Discard Ride", role: .destructive) {
+                            confirmDiscard = false
+                            Task { await workout.endRide(save: false) }
+                        }
+                        Button("Keep Ride", role: .cancel) {}
+                    }
                 }
             } else if workout.lastSummary != nil {
                 RideSummaryView(workout: workout)
@@ -101,6 +144,15 @@ struct ContentView: View {
             } else {
                 IdleView(workout: workout, ble: ble)
             }
+        }
+        .onChange(of: workout.isRunning) { _, _ in
+            clearEndDialogs()
+        }
+        .onChange(of: workout.finishPhase) { _, phase in
+            if phase != nil { clearEndDialogs() }
+        }
+        .onChange(of: workout.autoEndBanner) { _, banner in
+            if banner != nil { clearEndDialogs() }
         }
     }
 }
@@ -892,17 +944,8 @@ private struct CoralBanner: View {
 private struct ControlsPage: View {
     @ObservedObject var workout: WorkoutManager
     @ObservedObject var ble: BikeBleBridge
-    @Binding var confirmEnd: Bool
-    @Binding var confirmDiscard: Bool
+    var onRequestEnd: () -> Void
     var onShowMetrics: () -> Void
-
-    private var endSummaryLine: String {
-        var parts = [formatRideDuration(workout.elapsedSeconds), RideFormatting.calories(workout.activeCalories)]
-        if workout.hasDistanceData {
-            parts.append(RideFormatting.distance(meters: workout.distanceMeters))
-        }
-        return parts.joined(separator: " · ")
-    }
 
     var body: some View {
         Grid(horizontalSpacing: 8, verticalSpacing: 8) {
@@ -914,7 +957,7 @@ private struct ControlsPage: View {
                     symbolWeight: .bold,
                     tint: BSTheme.coral
                 ) {
-                    confirmEnd = true
+                    onRequestEnd()
                 }
 
                 controlTile(
@@ -970,30 +1013,6 @@ private struct ControlsPage: View {
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .containerBackground(BSTheme.obsidian, for: .tabView)
         .disabled(workout.isEnding)
-        .confirmationDialog("End this ride?", isPresented: $confirmEnd, titleVisibility: .visible) {
-            Button("Save Ride") {
-                Task { await workout.endRide(save: true) }
-            }
-            Button("Discard Ride…", role: .destructive) {
-                // Present the second, explicit confirmation once this dialog has dismissed.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                    confirmDiscard = true
-                }
-            }
-            Button("Keep Riding", role: .cancel) {}
-        } message: {
-            Text(endSummaryLine)
-        }
-        .confirmationDialog(
-            "Discard \(formatRideDuration(workout.elapsedSeconds)) ride? This can't be undone.",
-            isPresented: $confirmDiscard,
-            titleVisibility: .visible
-        ) {
-            Button("Discard Ride", role: .destructive) {
-                Task { await workout.endRide(save: false) }
-            }
-            Button("Keep Ride", role: .cancel) {}
-        }
     }
 
     /// Plain, non-interactive status (no button chrome) while the bike is connected.
