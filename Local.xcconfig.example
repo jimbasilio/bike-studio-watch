@@ -4,8 +4,7 @@
 //
 // Then replace both values below. Base.xcconfig includes this file automatically.
 
-// 10-character Apple Developer Team ID:
-// https://developer.apple.com/account → Membership details → Team ID
+// 10-character Team ID. docs/INSTALL.md shows how to find it, including with a free Apple account.
 DEVELOPMENT_TEAM = YOUR_TEAM_ID
 
 // A bundle ID unique to you (reverse-DNS, letters/numbers/dots/hyphens only).
