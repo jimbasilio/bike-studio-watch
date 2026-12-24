@@ -113,4 +113,4 @@ jobs:
           prerelease: ${{ needs.verify.outputs.prerelease }}
           make_latest: ${{ needs.verify.outputs.make_latest }}
           body: |
-            Source release for watchOS. Apple Watch apps cannot be sideloaded from GitHub Releases; build and install with Xcode using your Apple Developer Team ID (see [Install on Your Watch](https://github.com/jimbasilio/bike-studio-watch#install-on-your-watch)).
+            Source release for watchOS. Apple Watch apps cannot be sideloaded from GitHub Releases; build and install with Xcode (see [Get it on your watch](https://github.com/jimbasilio/bike-studio-watch#get-it-on-your-watch)).
