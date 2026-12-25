@@ -6,6 +6,7 @@ options:
 # Base.xcconfig (committed) sets DEVELOPMENT_TEAM and PRODUCT_BUNDLE_IDENTIFIER defaults and
 # optionally includes your gitignored Local.xcconfig. Keep PRODUCT_BUNDLE_IDENTIFIER and
 # DEVELOPMENT_TEAM out of `settings` below, or they would silently override Local.xcconfig.
+# The one exception is the watch target's `$(inherited).watchkitapp`, which builds on that value.
 configFiles:
   Debug: Base.xcconfig
   Release: Base.xcconfig
@@ -14,6 +15,9 @@ settings:
     SWIFT_VERSION: "5.9"
     CODE_SIGN_STYLE: Automatic
     ENABLE_USER_SCRIPT_SANDBOXING: YES
+    # Shared by both targets: App Store Connect rejects a container and watch app that differ.
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "7"
 targets:
   BikeStudioWatch:
     type: application
@@ -27,11 +31,28 @@ targets:
         CODE_SIGN_ENTITLEMENTS: BikeStudioWatch/BikeStudioWatch.entitlements
         TARGETED_DEVICE_FAMILY: "4"
         PRODUCT_NAME: "BikeStudioWatch"
-        MARKETING_VERSION: "0.3.0"
-        CURRENT_PROJECT_VERSION: "6"
+        PRODUCT_BUNDLE_IDENTIFIER: $(inherited).watchkitapp
+        SKIP_INSTALL: YES
         GENERATE_INFOPLIST_FILE: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ENABLE_PREVIEWS: YES
+  # Empty iPhone wrapper that the App Store requires around a watch-only app. It has no code
+  # and never appears on the iPhone. Archive this scheme to upload; use BikeStudioWatch to run.
+  BikeStudioAppStore:
+    type: application.watchapp2-container
+    platform: iOS
+    deploymentTarget: "17.0"
+    settings:
+      base:
+        PRODUCT_NAME: "BikeStudioAppStore"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: "Bike Studio Watch"
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        SKIP_INSTALL: NO
+    dependencies:
+      - target: BikeStudioWatch
 
 schemes:
   BikeStudioWatch:
@@ -41,3 +62,10 @@ schemes:
     run:
       config: Debug
       debugEnabled: false
+  BikeStudioAppStore:
+    build:
+      targets:
+        BikeStudioAppStore: all
+        BikeStudioWatch: all
+    archive:
+      config: Release

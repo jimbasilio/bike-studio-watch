@@ -39,9 +39,11 @@ struct BikeStudioWatchApp: App {
     }
 
     #if DEBUG
-    static var requestedDemoScreen: String? {
+    static var requestedDemoScreen: String? { launchArgument("-demoScreen") }
+
+    private static func launchArgument(_ name: String) -> String? {
         let args = ProcessInfo.processInfo.arguments
-        guard let idx = args.firstIndex(of: "-demoScreen"), idx + 1 < args.count else {
+        guard let idx = args.firstIndex(of: name), idx + 1 < args.count else {
             return nil
         }
         return args[idx + 1]
@@ -49,6 +51,8 @@ struct BikeStudioWatchApp: App {
 
     /// Stages deterministic screens for `scripts/capture-screenshots.sh`:
     /// searching, ready, picker, timeout, metrics, disconnected, controls, end, summary.
+    /// `-demoBikeName <name>` stages a standard Bluetooth bike (no heart rate sharing) instead of
+    /// Grupetto, so App Store screenshots don't show another product's name.
     @MainActor
     private static func applyDemoScreenIfRequested() {
         guard let screen = requestedDemoScreen else { return }
@@ -77,15 +81,18 @@ struct BikeStudioWatchApp: App {
         workout.errorMessage = nil
 
         let grupettoID = "GRUP-PLTN7C1E4F2A"
+        let standardBikeName = launchArgument("-demoBikeName")
+        let demoBikeName = standardBikeName ?? "Grupetto"
+        let sharesHeartRate = standardBikeName == nil
         let liveTelemetry = BikeTelemetry(speedKmh: 33.8, cadenceRpm: 86, resistance: 44, watts: 184, receivedAt: Date())
 
-        func stageSavedGrupetto() {
-            ble.savedBikeName = "Grupetto"
-            ble.savedBikeGrupettoID = grupettoID
+        func stageSavedBike() {
+            ble.savedBikeName = demoBikeName
+            ble.savedBikeGrupettoID = standardBikeName == nil ? grupettoID : nil
         }
 
         func stageRide() {
-            stageSavedGrupetto()
+            stageSavedBike()
             workout.isRunning = true
             workout.isPaused = false
             workout.elapsedSeconds = 28 * 60 + 14
@@ -95,9 +102,9 @@ struct BikeStudioWatchApp: App {
             workout.distanceMeters = 16_770
             workout.hasDistanceData = true
             ble.isConnected = true
-            ble.hrInputReady = true
-            ble.isSendingHeartRate = true
-            ble.bikeName = "Grupetto"
+            ble.hrInputReady = sharesHeartRate
+            ble.isSendingHeartRate = sharesHeartRate
+            ble.bikeName = demoBikeName
             ble.telemetry = liveTelemetry
             ble.powerRolling3s = 184
             ble.stripLayout = .full
@@ -123,14 +130,14 @@ struct BikeStudioWatchApp: App {
                 DiscoveredBike(id: UUID(), name: "IC4 Bike", rssi: -81)
             ]
         case "timeout":
-            stageSavedGrupetto()
+            stageSavedBike()
             ble.bikeName = nil
             ble.scanTimedOut = true
         case "ready":
-            stageSavedGrupetto()
+            stageSavedBike()
             ble.isConnected = true
-            ble.hrInputReady = true
-            ble.bikeName = "Grupetto"
+            ble.hrInputReady = sharesHeartRate
+            ble.bikeName = demoBikeName
             ble.telemetry = BikeTelemetry(speedKmh: 31.4, cadenceRpm: 84, resistance: 42, watts: 162, receivedAt: Date())
             ble.powerRolling3s = 162
             ble.stripLayout = .full
@@ -154,7 +161,7 @@ struct BikeStudioWatchApp: App {
             ble.powerRolling3s = nil
             workout.isBikeLinkLost = true
         case "summary":
-            stageSavedGrupetto()
+            stageSavedBike()
             workout.lastSummary = RideSummary(
                 durationSeconds: 30 * 60,
                 avgWatts: 176,

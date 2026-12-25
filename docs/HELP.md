@@ -9,6 +9,7 @@
 | **"Search Paused" or "No Bikes Found"** | The Watch stops searching after 30 seconds to save battery. Wake the bike and tap **Scan Again**. |
 | **Xcode: "Failed to register bundle identifier"** | Set your own `PRODUCT_BUNDLE_IDENTIFIER` in `Local.xcconfig` (see [Install it yourself](INSTALL.md)). |
 | **The app won't open anymore** | With a free Apple account, it stops opening after 7 days. [Install it again](INSTALL.md) from your Mac. Your saved rides stay in Fitness. |
+| **Two copies of the app on the watch** | Version 1.0 uses a new app ID, so it installs next to an older copy. Delete the older one and connect to your bike again. Your saved rides stay in Fitness. |
 | **Watch won't go back to the clock after installing** | Press **Stop** (`Cmd+.`) in Xcode and reopen the app from the Watch. |
 
 Still stuck? [Open an issue](https://github.com/jimbasilio/bike-studio-watch/issues).

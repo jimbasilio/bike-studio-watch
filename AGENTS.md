@@ -54,6 +54,10 @@ Get `<WATCH_ID>` from `xcodebuild -project BikeStudioWatch.xcodeproj -scheme Bik
 
 The watch can be slow to connect. If it fails twice, don't keep trying: run `open BikeStudioWatch.xcodeproj` and have them choose the **BikeStudioWatch** scheme and their watch at the top, then press **Run**. When the app opens on the watch, have them press **Stop** in Xcode.
 
+If they already had a version from before 1.0, the watch now shows two copies. Have them delete the older one; saved rides stay in Fitness.
+
+Ignore the `BikeStudioAppStore` scheme. It's only for uploading to the App Store.
+
 If the iPhone or watch says the developer isn't trusted, have them follow the message, usually **iPhone Settings → General → VPN & Device Management**.
 
 If Xcode says it can't register the name, choose a different `PRODUCT_BUNDLE_IDENTIFIER`.

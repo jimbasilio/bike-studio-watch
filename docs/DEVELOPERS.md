@@ -63,7 +63,11 @@ This compiles the pure-Swift logic suites with `swiftc` and runs them on macOS. 
 xcodegen generate
 ```
 
-Commit `project.yml` and the regenerated project together. CI fails if their `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION` disagree. Signing comes from `Base.xcconfig` (committed defaults), which optionally includes your gitignored `Local.xcconfig`. Keep `DEVELOPMENT_TEAM` and `PRODUCT_BUNDLE_IDENTIFIER` out of `project.yml` `settings`, or they'll override `Local.xcconfig`. A clean checkout with no `Local.xcconfig` still builds for the Simulator, and that's exactly what CI builds.
+Commit `project.yml` and the regenerated project together. CI fails if their `MARKETING_VERSION` / `CURRENT_PROJECT_VERSION` disagree. Signing comes from `Base.xcconfig` (committed defaults), which optionally includes your gitignored `Local.xcconfig`. Keep `DEVELOPMENT_TEAM` and `PRODUCT_BUNDLE_IDENTIFIER` out of `project.yml` `settings`, or they'll override `Local.xcconfig`. The one exception is the watch target's `$(inherited).watchkitapp`, which builds on your value. A clean checkout with no `Local.xcconfig` still builds for the Simulator, and that's exactly what CI builds.
+
+There are two targets. **BikeStudioWatch** is the app, and the scheme to run on a watch or simulator. **BikeStudioAppStore** is an empty iPhone container that the App Store requires around a watch-only app; use its scheme only to archive for upload.
+
+`PrivacyInfo.xcprivacy` declares the app's use of `UserDefaults`. If you start using another of Apple's [required reason APIs](https://developer.apple.com/documentation/bundleresources/app-privacy-configuration/nsprivacyaccessedapitypes/nsprivacyaccessedapitype), add it there.
 
 ## Screenshots
 
@@ -78,6 +82,8 @@ This builds a Debug Simulator app and captures all **9** demo screens: `searchin
 
 The script reuses existing Ultra (49mm) and 41mm simulators on the newest watchOS runtime. If one is missing, it creates a temporary one and always deletes it when it exits. Screens are staged with the `-demoScreen <name>` launch argument, which is `#if DEBUG` only and compiled out of Release builds. `docs/images/fitness-*.png` are real iPhone captures and aren't touched.
 
+`./scripts/capture-screenshots.sh --app-store` makes the four App Store listing images in `docs/images/app-store/`, using `-demoBikeName` to show a generic bike name.
+
 ## Releases
 
 Versions follow [SemVer](https://semver.org).
@@ -87,6 +93,8 @@ Versions follow [SemVer](https://semver.org).
 3. `.github/workflows/release.yml` checks that the tag matches both version files and is on `main` or `release/*`, runs the tests and a Simulator build, then publishes a source-only GitHub Release with auto-generated notes.
 
 Watch apps can't be side-loaded from a release, so users still follow the [install steps](INSTALL.md).
+
+To put a version in the App Store, follow [App Store release](APP_STORE.md).
 
 ## Keeping the docs simple
 
