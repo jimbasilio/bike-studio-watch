@@ -9,6 +9,7 @@ DEVELOPMENT_TEAM =
 
 // The maintainer's bundle ID. Apple bundle IDs are unique across all teams, so to
 // install on your own watch, set a different PRODUCT_BUNDLE_IDENTIFIER in Local.xcconfig.
+// The watch app itself adds `.watchkitapp` to this; the App Store container uses it as is.
 PRODUCT_BUNDLE_IDENTIFIER = io.github.jimbasilio.bikestudiowatch
 
 // Optional include (`?`): builds succeed whether or not Local.xcconfig exists.

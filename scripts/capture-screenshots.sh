@@ -12,6 +12,10 @@ set -euo pipefail
 # is created on the newest installed watchOS runtime and always deleted on exit.
 #
 # Usage: ./scripts/capture-screenshots.sh
+#        ./scripts/capture-screenshots.sh --app-store
+#
+# --app-store captures only the App Store listing images: 49mm JPEGs (no transparency) in
+# docs/images/app-store/, staged with a generic bike name instead of another product's.
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT_DIR_49="$REPO_ROOT/docs/images"
@@ -26,6 +30,26 @@ COMPACT_TEMP_NAME="Apple Watch Series 9 (41mm) - BikeStudioWatch screenshots"
 
 # Every screen staged by BikeStudioWatchApp.applyDemoScreenIfRequested().
 SCREENS=(searching ready picker timeout metrics disconnected controls end summary)
+IMAGE_TYPE=png
+IMAGE_EXT=png
+DEMO_ARGS=()
+
+APP_STORE=false
+case "${1:-}" in
+  "") ;;
+  --app-store)
+    APP_STORE=true
+    OUT_DIR_49="$REPO_ROOT/docs/images/app-store"
+    SCREENS=(metrics ready controls summary)
+    IMAGE_TYPE=jpeg
+    IMAGE_EXT=jpg
+    DEMO_ARGS=(-demoBikeName "Indoor Bike")
+    ;;
+  *)
+    echo "Usage: $0 [--app-store]" >&2
+    exit 2
+    ;;
+esac
 
 # Seconds to let SwiftUI settle (the `end` dialog appears ~0.6s after launch).
 SETTLE_SECONDS=3
@@ -142,9 +166,9 @@ capture_device() {
     echo "  Capturing $screen..."
     xcrun simctl terminate "$udid" "$BUNDLE_ID" >/dev/null 2>&1 || true
     sleep 0.5
-    xcrun simctl launch --terminate-running-process "$udid" "$BUNDLE_ID" -demoScreen "$screen" >/dev/null
+    xcrun simctl launch --terminate-running-process "$udid" "$BUNDLE_ID" -demoScreen "$screen" ${DEMO_ARGS[@]+"${DEMO_ARGS[@]}"} >/dev/null
     sleep "$SETTLE_SECONDS"
-    xcrun simctl io "$udid" screenshot --type=png "$out_dir/$screen.png" >/dev/null 2>&1
+    xcrun simctl io "$udid" screenshot --type="$IMAGE_TYPE" "$out_dir/$screen.$IMAGE_EXT" >/dev/null 2>&1
   done
   xcrun simctl terminate "$udid" "$BUNDLE_ID" >/dev/null 2>&1 || true
 }
@@ -171,6 +195,11 @@ BUNDLE_ID="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP_PATH/I
 resolve_sim "Ultra.*49mm" "$ULTRA_TYPE_ID" "$ULTRA_TEMP_NAME"
 echo "49mm Ultra simulator: $SIM_UDID"
 capture_device "$SIM_UDID" "$OUT_DIR_49"
+
+if [[ "$APP_STORE" == true ]]; then
+  echo "Saved ${#SCREENS[@]} App Store screenshots to docs/images/app-store/"
+  exit 0
+fi
 
 resolve_sim "41mm" "$COMPACT_TYPE_ID" "$COMPACT_TEMP_NAME"
 echo "41mm simulator: $SIM_UDID"

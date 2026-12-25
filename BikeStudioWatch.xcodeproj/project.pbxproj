@@ -8,20 +8,46 @@
 
 /* Begin PBXBuildFile section */
 		0A2F4468919E48CC500C92CA /* EffortEstimator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3CD055163F0B555E0F88A334 /* EffortEstimator.swift */; };
+		1F8B51E7F84C47E543141F5C /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 6E037DCE43FCA985BE8B15EE /* PrivacyInfo.xcprivacy */; };
 		34F1EA7EBCF96CB5748A13FF /* BikeIdentity.swift in Sources */ = {isa = PBXBuildFile; fileRef = D636358F8F5F1EB844B19272 /* BikeIdentity.swift */; };
 		380A91F574658F44AD66026D /* DesignSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = D83175A2880367565842230C /* DesignSystem.swift */; };
 		40179D1A3F0580D0E6AE1254 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 355C17060B275CB8773E345D /* ContentView.swift */; };
 		405C4C6F3B3BC0409FEE8C61 /* RideAutoStateEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A01C83EFF5F548713E253311 /* RideAutoStateEngine.swift */; };
 		4EE300D1D68E9D0E123D4F4C /* FTMSParser.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1E40EA8EA405B8B041D2461 /* FTMSParser.swift */; };
+		8A0B377BE5E51A8D76AD6A58 /* SelfCancelledLinks.swift in Sources */ = {isa = PBXBuildFile; fileRef = B15F56573A610DBC71BA8580 /* SelfCancelledLinks.swift */; };
 		8A11B43EA0A1C56FD18A49DF /* LiveTelemetry.swift in Sources */ = {isa = PBXBuildFile; fileRef = B70A0129B9AA5B0BFA77E8AF /* LiveTelemetry.swift */; };
 		913D4A0A8856D146835386DF /* BikeBleBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = E7CC0A2031479BBE5BBA6A4A /* BikeBleBridge.swift */; };
 		916FD4D5A6A6D26C870BF796 /* BikeStudioWatchApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE2F803CB472F024489246E8 /* BikeStudioWatchApp.swift */; };
 		A40AC3067387CF6AD707201E /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = E6AFE127D0484E8E2FE022AD /* Assets.xcassets */; };
+		ADA50236FAC7CBC38C33F00C /* BikeStudioWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = A022760DB50889D046E1D9E4 /* BikeStudioWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		C22CF45AED90FFE7D63401D3 /* RideFormatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFA17F57DA7D4F8A9F49B095 /* RideFormatting.swift */; };
-		5C1F0A3B7D2E4A6B8C9D0E1F /* SelfCancelledLinks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D2A1B4C8E3F5A7B9C0D1E2F /* SelfCancelledLinks.swift */; };
 		C745778677A1C9A7F05C1CF0 /* WorkoutManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 774D5921677E3BE5721BB9C7 /* WorkoutManager.swift */; };
 		E99929C7FEF08B34BE548FC6 /* WorkoutIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3EBEB4B30323D46C518CCDB3 /* WorkoutIntents.swift */; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		DB3FC84068C8D4391D4A7BDC /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A37D7011A6F0202AD4F98E0E /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 37DB08712CBBCFB7235B9377;
+			remoteInfo = BikeStudioWatch;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		3901E8F8FED0135723791E78 /* Embed Watch Content */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
+			dstSubfolderSpec = 16;
+			files = (
+				ADA50236FAC7CBC38C33F00C /* BikeStudioWatch.app in Embed Watch Content */,
+			);
+			name = "Embed Watch Content";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		298E78DB5DDA5BB04E8F0A03 /* BikeStudioWatch.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = BikeStudioWatch.entitlements; sourceTree = "<group>"; };
@@ -29,11 +55,12 @@
 		3CD055163F0B555E0F88A334 /* EffortEstimator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EffortEstimator.swift; sourceTree = "<group>"; };
 		3EBEB4B30323D46C518CCDB3 /* WorkoutIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutIntents.swift; sourceTree = "<group>"; };
 		6B6E257C4CEA87037B48B233 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
-		6D2A1B4C8E3F5A7B9C0D1E2F /* SelfCancelledLinks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelfCancelledLinks.swift; sourceTree = "<group>"; };
+		6E037DCE43FCA985BE8B15EE /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		774D5921677E3BE5721BB9C7 /* WorkoutManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutManager.swift; sourceTree = "<group>"; };
 		7B869D40BD10B1B48D493A58 /* Base.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Base.xcconfig; sourceTree = "<group>"; };
 		A01C83EFF5F548713E253311 /* RideAutoStateEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RideAutoStateEngine.swift; sourceTree = "<group>"; };
 		A022760DB50889D046E1D9E4 /* BikeStudioWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = BikeStudioWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B15F56573A610DBC71BA8580 /* SelfCancelledLinks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelfCancelledLinks.swift; sourceTree = "<group>"; };
 		B1E40EA8EA405B8B041D2461 /* FTMSParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FTMSParser.swift; sourceTree = "<group>"; };
 		B70A0129B9AA5B0BFA77E8AF /* LiveTelemetry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveTelemetry.swift; sourceTree = "<group>"; };
 		CE2F803CB472F024489246E8 /* BikeStudioWatchApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BikeStudioWatchApp.swift; sourceTree = "<group>"; };
@@ -42,6 +69,7 @@
 		DFA17F57DA7D4F8A9F49B095 /* RideFormatting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RideFormatting.swift; sourceTree = "<group>"; };
 		E6AFE127D0484E8E2FE022AD /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		E7CC0A2031479BBE5BBA6A4A /* BikeBleBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BikeBleBridge.swift; sourceTree = "<group>"; };
+		F6F40394FDB669A534F45625 /* BikeStudioAppStore.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = BikeStudioAppStore.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -59,9 +87,10 @@
 				B1E40EA8EA405B8B041D2461 /* FTMSParser.swift */,
 				6B6E257C4CEA87037B48B233 /* Info.plist */,
 				B70A0129B9AA5B0BFA77E8AF /* LiveTelemetry.swift */,
+				6E037DCE43FCA985BE8B15EE /* PrivacyInfo.xcprivacy */,
 				A01C83EFF5F548713E253311 /* RideAutoStateEngine.swift */,
 				DFA17F57DA7D4F8A9F49B095 /* RideFormatting.swift */,
-				6D2A1B4C8E3F5A7B9C0D1E2F /* SelfCancelledLinks.swift */,
+				B15F56573A610DBC71BA8580 /* SelfCancelledLinks.swift */,
 				3EBEB4B30323D46C518CCDB3 /* WorkoutIntents.swift */,
 				774D5921677E3BE5721BB9C7 /* WorkoutManager.swift */,
 			);
@@ -89,6 +118,7 @@
 		EA558CDADDE297BB091DCA7F /* Products */ = {
 			isa = PBXGroup;
 			children = (
+				F6F40394FDB669A534F45625 /* BikeStudioAppStore.app */,
 				A022760DB50889D046E1D9E4 /* BikeStudioWatch.app */,
 			);
 			name = Products;
@@ -115,6 +145,25 @@
 			productReference = A022760DB50889D046E1D9E4 /* BikeStudioWatch.app */;
 			productType = "com.apple.product-type.application";
 		};
+		DB5E9C177623644D38044755 /* BikeStudioAppStore */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 9C7730A99474A70C6689AD63 /* Build configuration list for PBXNativeTarget "BikeStudioAppStore" */;
+			buildPhases = (
+				E2F700A550CE8CDF82E0BD05 /* Sources */,
+				3901E8F8FED0135723791E78 /* Embed Watch Content */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				7081ABC94312B67A6F4E5130 /* PBXTargetDependency */,
+			);
+			name = BikeStudioAppStore;
+			packageProductDependencies = (
+			);
+			productName = BikeStudioAppStore;
+			productReference = F6F40394FDB669A534F45625 /* BikeStudioAppStore.app */;
+			productType = "com.apple.product-type.application.watchapp2-container";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -125,6 +174,10 @@
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					37DB08712CBBCFB7235B9377 = {
+						DevelopmentTeam = "";
+						ProvisioningStyle = Automatic;
+					};
+					DB5E9C177623644D38044755 = {
 						DevelopmentTeam = "";
 						ProvisioningStyle = Automatic;
 					};
@@ -145,6 +198,7 @@
 			projectRoot = "";
 			targets = (
 				37DB08712CBBCFB7235B9377 /* BikeStudioWatch */,
+				DB5E9C177623644D38044755 /* BikeStudioAppStore */,
 			);
 		};
 /* End PBXProject section */
@@ -155,6 +209,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A40AC3067387CF6AD707201E /* Assets.xcassets in Resources */,
+				1F8B51E7F84C47E543141F5C /* PrivacyInfo.xcprivacy in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -175,25 +230,59 @@
 				8A11B43EA0A1C56FD18A49DF /* LiveTelemetry.swift in Sources */,
 				405C4C6F3B3BC0409FEE8C61 /* RideAutoStateEngine.swift in Sources */,
 				C22CF45AED90FFE7D63401D3 /* RideFormatting.swift in Sources */,
-				5C1F0A3B7D2E4A6B8C9D0E1F /* SelfCancelledLinks.swift in Sources */,
+				8A0B377BE5E51A8D76AD6A58 /* SelfCancelledLinks.swift in Sources */,
 				E99929C7FEF08B34BE548FC6 /* WorkoutIntents.swift in Sources */,
 				C745778677A1C9A7F05C1CF0 /* WorkoutManager.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		E2F700A550CE8CDF82E0BD05 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
+/* Begin PBXTargetDependency section */
+		7081ABC94312B67A6F4E5130 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 37DB08712CBBCFB7235B9377 /* BikeStudioWatch */;
+			targetProxy = DB3FC84068C8D4391D4A7BDC /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
 /* Begin XCBuildConfiguration section */
+		0EF01272F7A3030499521C44 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Bike Studio Watch";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_NAME = BikeStudioAppStore;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 		53E350E6815D47D3C11131C2 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = BikeStudioWatch/BikeStudioWatch.entitlements;
-				CURRENT_PROJECT_VERSION = 6;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = BikeStudioWatch/Info.plist;
-				MARKETING_VERSION = 0.3.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(inherited).watchkitapp";
 				PRODUCT_NAME = BikeStudioWatch;
 				SDKROOT = watchos;
 				SKIP_INSTALL = YES;
@@ -201,6 +290,26 @@
 				WATCHOS_DEPLOYMENT_TARGET = 10.0;
 			};
 			name = Release;
+		};
+		605DB0812C31B16FDE51C6FD /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "Bike Studio Watch";
+				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				PRODUCT_NAME = BikeStudioAppStore;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = NO;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
 		};
 		610BE7B6331FCF3382B57B96 /* Release */ = {
 			isa = XCBuildConfiguration;
@@ -238,6 +347,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 7;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -250,10 +360,10 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
+				MARKETING_VERSION = 1.0.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = watchos;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_OPTIMIZATION_LEVEL = "-O";
 				SWIFT_VERSION = 5.9;
@@ -266,11 +376,10 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = BikeStudioWatch/BikeStudioWatch.entitlements;
-				CURRENT_PROJECT_VERSION = 6;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = BikeStudioWatch/Info.plist;
-				MARKETING_VERSION = 0.3.0;
+				PRODUCT_BUNDLE_IDENTIFIER = "$(inherited).watchkitapp";
 				PRODUCT_NAME = BikeStudioWatch;
 				SDKROOT = watchos;
 				SKIP_INSTALL = YES;
@@ -315,6 +424,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 7;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -333,11 +443,11 @@
 				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
+				MARKETING_VERSION = 1.0.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = watchos;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.9;
@@ -348,6 +458,15 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		9C7730A99474A70C6689AD63 /* Build configuration list for PBXNativeTarget "BikeStudioAppStore" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				605DB0812C31B16FDE51C6FD /* Debug */,
+				0EF01272F7A3030499521C44 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
 		A2DD893D38C263FA2769EC63 /* Build configuration list for PBXProject "BikeStudioWatch" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
