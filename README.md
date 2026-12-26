@@ -63,6 +63,10 @@ Rather do it yourself? [Follow the steps](docs/INSTALL.md).
 
 Stuck? [Open an issue](https://github.com/jimbasilio/bike-studio-watch/issues).
 
+## Support
+
+Bike Studio Watch is free. If it made your rides better, you can [leave a tip on PayPal](https://paypal.me/jimbasilio).
+
 ---
 
 Free and open source under the [MIT License](LICENSE). Bike Studio Watch is an independent project, not affiliated with or endorsed by Peloton Interactive, Inc. or Apple Inc.
