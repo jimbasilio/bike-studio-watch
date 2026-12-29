@@ -506,7 +506,7 @@ final class WorkoutManager: NSObject, ObservableObject {
         finishPhase = nil
         isPaused = false
         isRunning = false
-        bleBridge.resumeIfNeeded()
+        bleBridge.resumeIfNeeded(restartIfTimedOut: true)
     }
 
     func deleteLastSavedWorkout() async {
@@ -520,7 +520,7 @@ final class WorkoutManager: NSObject, ObservableObject {
             try? await healthStore.delete(workout)
         }
         dismissSummary()
-        bleBridge.resumeIfNeeded()
+        bleBridge.resumeIfNeeded(restartIfTimedOut: true)
         WKInterfaceDevice.current().play(.click)
     }
 
@@ -548,14 +548,14 @@ final class WorkoutManager: NSObject, ObservableObject {
             }
         }
         dismissSummary()
-        bleBridge.resumeIfNeeded()
+        bleBridge.resumeIfNeeded(restartIfTimedOut: true)
         return true
     }
 
     /// Leaves the Summary without writing effort (after an effort write failed).
     func dismissSummaryWithoutEffort() {
         dismissSummary()
-        bleBridge.resumeIfNeeded()
+        bleBridge.resumeIfNeeded(restartIfTimedOut: true)
     }
 
     // MARK: - Session Stop Synchronization
