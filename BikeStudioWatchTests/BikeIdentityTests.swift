@@ -22,6 +22,15 @@ func runGrupettoSerialTests() {
     assertEqual(BikeIdentity.grupettoID(fromName: "GRUP-PLTN7C1E4F2A"), "GRUP-PLTN7C1E4F2A", "serial carried as name")
     assertEqual(BikeIdentity.grupettoID(fromName: "Grupetto"), nil, "plain name isn't a serial")
 
+    // Device Information Serial Number (0x2A25) backfill for Grupetto.
+    assertEqual(BikeIdentity.grupettoID(fromDeviceInfoSerial: "4F2A"), "GRUP-4F2A", "raw 4-hex serial prefixed")
+    assertEqual(BikeIdentity.grupettoID(fromDeviceInfoSerial: "GRUP-4F2A"), "GRUP-4F2A", "already prefixed serial accepted")
+    assertEqual(BikeIdentity.grupettoID(fromDeviceInfoSerial: " 4F2A\u{0}\n"), "GRUP-4F2A", "trims whitespace and NUL")
+    assertEqual(BikeIdentity.grupettoID(fromDeviceInfoSerial: ""), nil, "empty serial rejected")
+    assertEqual(BikeIdentity.grupettoID(fromDeviceInfoSerial: "GRUP-"), nil, "prefix-only device info rejected")
+    assertEqual(BikeIdentity.grupettoID(fromDeviceInfoSerial: "bad serial!"), nil, "invalid chars rejected")
+    assertEqual(BikeIdentity.grupettoID(fromDeviceInfoSerial: nil), nil, "nil device info rejected")
+
     // Short suffix for the picker.
     assertEqual(BikeIdentity.shortSerial("GRUP-PLTN7C1E4F2A"), "4F2A", "last 4")
     assertEqual(BikeIdentity.shortSerial("GRUP-ab"), "AB", "short serial uppercased")

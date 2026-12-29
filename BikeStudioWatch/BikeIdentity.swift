@@ -100,6 +100,18 @@ enum BikeIdentity {
         normalizedGrupettoID(name)
     }
 
+    /// Normalizes a Grupetto GATT Device Information Serial Number (`0x2A25`), which carries
+    /// the raw `<serial>` suffix without the `GRUP-` prefix (or accepts `GRUP-<serial>` directly).
+    static func grupettoID(fromDeviceInfoSerial raw: String?) -> String? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines.union(.controlCharacters))
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed.uppercased().hasPrefix(grupettoPrefix) {
+            return normalizedGrupettoID(trimmed)
+        }
+        return normalizedGrupettoID(grupettoPrefix + trimmed)
+    }
+
     /// Returns a trimmed `GRUP-<serial>` only when a non-empty serial follows the prefix.
     static func normalizedGrupettoID(_ raw: String?) -> String? {
         guard let raw else { return nil }

@@ -10,6 +10,8 @@ final class BikeBleBridge: NSObject, ObservableObject {
     static let ftmsMachineStatusUUID = CBUUID(string: "2ADA")
     static let cyclingPowerServiceUUID = CBUUID(string: "1818")
     static let cyclingPowerMeasurementUUID = CBUUID(string: "2A63")
+    static let deviceInfoServiceUUID = CBUUID(string: "180A")
+    static let serialNumberStringUUID = CBUUID(string: "2A25")
 
     // Custom inbound BLE Heart Rate Input + Ride Lifecycle Service (optional; supported by Grupetto)
     static let hrInputServiceUUID = CBUUID(string: "7A4C0001-8C3D-4E5B-9F12-3A6B7C8D9E0F")
@@ -133,6 +135,8 @@ final class BikeBleBridge: NSObject, ObservableObject {
     private var playedLockHaptic: Bool = false
     private var store = LiveTelemetryStore()
     private var selfCancelledLinks = SelfCancelledLinks()
+    private var failedConnectedCheckIDs: Set<UUID> = []
+    private var connectingFromConnectedCheck: Bool = false
 
     private var savedBikeID: UUID? {
         get {
@@ -196,13 +200,28 @@ final class BikeBleBridge: NSObject, ObservableObject {
 
         serialAdoptWorkItem?.cancel()
         serialAdoptWorkItem = nil
+        // Drop peripherals from prior scans/connections so a rotated Grupetto BLE address
+        // cannot be shadowed by its dead pre-rotation UUID in `scheduleSerialAdoption()`.
+        discoveredBikes.removeAll()
+        peripheralsByID.removeAll()
+
+        // Preserve any active 30 s scan deadline across internal connect-failure retries so
+        // failed connects cannot reset the idle scan budget indefinitely.
+        if !isWorkoutActive {
+            if scanDeadline != nil {
+                refreshScanCountdown()
+                if scanTimedOut { return }
+            } else {
+                scheduleIdleTimeoutIfNeeded()
+            }
+        }
 
         if !isPickingBike, savedBikeID != nil || savedBikeGrupettoID != nil,
            let (existing, adopted) = matchingConnectedPeripheral() {
             if adopted {
                 updateSavedBikeMetadata(id: existing.identifier, name: savedBikeName ?? "Grupetto")
             }
-            connect(to: existing, displayName: savedBikeName ?? existing.name ?? "Bike")
+            connect(to: existing, displayName: savedBikeName ?? existing.name ?? "Bike", fromConnectedCheck: true)
             return
         }
         // Note: Do NOT blindly call retrievePeripherals + connect() without scanning.
@@ -211,7 +230,6 @@ final class BikeBleBridge: NSObject, ObservableObject {
 
         isScanning = true
         beginCoreBluetoothScan()
-        scheduleIdleTimeoutIfNeeded()
     }
 
     /// Finds the saved bike among peripherals the system already has connected.
@@ -220,7 +238,7 @@ final class BikeBleBridge: NSObject, ObservableObject {
         let alreadyConnected = central.retrieveConnectedPeripherals(withServices: [
             Self.ftmsServiceUUID,
             Self.cyclingPowerServiceUUID
-        ])
+        ]).filter { !failedConnectedCheckIDs.contains($0.identifier) }
         let candidates = alreadyConnected.map {
             BikeIdentity.Candidate(id: $0.identifier, grupettoID: BikeIdentity.grupettoID(fromName: $0.name))
         }
@@ -249,6 +267,7 @@ final class BikeBleBridge: NSObject, ObservableObject {
     func pauseIdleRadio() {
         guard !isWorkoutActive else { return }
         isIdlePaused = true
+        failedConnectedCheckIDs.removeAll()
         stopScanning()
         stopScanCountdown()
         stopIdleConnectedTimeout()
@@ -258,25 +277,31 @@ final class BikeBleBridge: NSObject, ObservableObject {
         resetConnection(rescan: false)
     }
 
-    func resumeIfNeeded() {
+    func resumeIfNeeded(restartIfTimedOut: Bool = false) {
         refreshScanCountdown()
-        guard central.state == .poweredOn else { return }
-        if isIdlePaused || (!isConnected && !isConnecting && !isScanning && !scanTimedOut) {
+        let shouldRestart = isIdlePaused
+            || (restartIfTimedOut && scanTimedOut)
+            || (!isConnected && !isConnecting && !isScanning && !scanTimedOut)
+        if shouldRestart {
             isIdlePaused = false
             scanTimedOut = false
+            failedConnectedCheckIDs.removeAll()
+            stopScanCountdown()
+            guard central.state == .poweredOn else { return }
             if let active = peripheral, !isConnected {
                 cancelLink(active)
                 resetConnection(rescan: false)
             }
             startScanning()
         } else if isScanning && !isConnected && !scanTimedOut {
+            guard central.state == .poweredOn else { return }
             // Re-kick active foreground scanning after wrist-down (.inactive) without resetting the
             // wall-clock 30s countdown, since watchOS throttles scan-response/duplicate delivery while dimmed.
             if !isPickingBike, let (existing, adopted) = matchingConnectedPeripheral() {
                 if adopted {
                     updateSavedBikeMetadata(id: existing.identifier, name: savedBikeName ?? "Grupetto")
                 }
-                connect(to: existing, displayName: savedBikeName ?? existing.name ?? "Bike")
+                connect(to: existing, displayName: savedBikeName ?? existing.name ?? "Bike", fromConnectedCheck: true)
                 return
             }
             beginCoreBluetoothScan()
@@ -289,6 +314,8 @@ final class BikeBleBridge: NSObject, ObservableObject {
     func retryScan() {
         scanTimedOut = false
         isIdlePaused = false
+        failedConnectedCheckIDs.removeAll()
+        stopScanCountdown()
         if let active = peripheral, !isConnected {
             cancelLink(active)
             resetConnection(rescan: false)
@@ -303,6 +330,8 @@ final class BikeBleBridge: NSObject, ObservableObject {
         }
         discoveredBikes.removeAll()
         peripheralsByID.removeAll()
+        failedConnectedCheckIDs.removeAll()
+        stopScanCountdown()
         isPickingBike = true
         scanTimedOut = false
         isIdlePaused = false
@@ -311,6 +340,7 @@ final class BikeBleBridge: NSObject, ObservableObject {
 
     func cancelBikeSwitch() {
         isPickingBike = false
+        failedConnectedCheckIDs.removeAll()
         stopScanning()
         stopScanCountdown()
         if hasSavedBike {
@@ -333,6 +363,8 @@ final class BikeBleBridge: NSObject, ObservableObject {
         savedBikeGrupettoID = nil
         discoveredBikes.removeAll()
         peripheralsByID.removeAll()
+        failedConnectedCheckIDs.removeAll()
+        stopScanCountdown()
         isPickingBike = true
         scanTimedOut = false
         isIdlePaused = false
@@ -443,6 +475,9 @@ final class BikeBleBridge: NSObject, ObservableObject {
         } else {
             stopScanCountdown()
             stopScanning()
+            connectTimeoutWorkItem?.cancel()
+            connectTimeoutWorkItem = nil
+            connectingFromConnectedCheck = false
             if let pending = peripheral {
                 cancelLink(pending)
                 peripheral = nil
@@ -484,11 +519,12 @@ final class BikeBleBridge: NSObject, ObservableObject {
         central.cancelPeripheralConnection(target)
     }
 
-    private func connect(to target: CBPeripheral, displayName: String) {
+    private func connect(to target: CBPeripheral, displayName: String, fromConnectedCheck: Bool = false) {
         connectTimeoutWorkItem?.cancel()
         peripheral = target
         target.delegate = self
         bikeName = displayName
+        connectingFromConnectedCheck = fromConnectedCheck
         stopScanning()
         isConnecting = true
         central.connect(target, options: nil)
@@ -496,6 +532,9 @@ final class BikeBleBridge: NSObject, ObservableObject {
         // Guard against a rotated Android BLE address wedging central.connect() indefinitely.
         let timeout = DispatchWorkItem { [weak self] in
             guard let self, self.peripheral?.identifier == target.identifier, !self.isConnected else { return }
+            if self.connectingFromConnectedCheck {
+                self.failedConnectedCheckIDs.insert(target.identifier)
+            }
             self.cancelLink(target)
             self.resetConnection(rescan: !self.isIdlePaused)
         }
@@ -533,6 +572,7 @@ final class BikeBleBridge: NSObject, ObservableObject {
         let wasLinked = isConnected || isConnecting
         connectTimeoutWorkItem?.cancel()
         connectTimeoutWorkItem = nil
+        connectingFromConnectedCheck = false
         linkTimer?.invalidate()
         linkTimer = nil
         stopIdleConnectedTimeout()
@@ -680,6 +720,8 @@ extension BikeBleBridge: CBCentralManagerDelegate {
         selfCancelledLinks.didConnect(connected.identifier)
         connectTimeoutWorkItem?.cancel()
         connectTimeoutWorkItem = nil
+        connectingFromConnectedCheck = false
+        failedConnectedCheckIDs.removeAll()
         if isIdlePaused && !isWorkoutActive {
             cancelLink(connected)
             resetConnection(rescan: false)
@@ -691,14 +733,23 @@ extension BikeBleBridge: CBCentralManagerDelegate {
         isConnected = true
         startLinkTimer()
         scheduleIdleConnectedTimeoutIfNeeded()
-        connected.discoverServices([
+        var serviceUUIDs = [
             Self.ftmsServiceUUID,
             Self.cyclingPowerServiceUUID,
             Self.hrInputServiceUUID
-        ])
+        ]
+        if savedBikeGrupettoID == nil {
+            serviceUUIDs.append(Self.deviceInfoServiceUUID)
+        }
+        connected.discoverServices(serviceUUIDs)
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        guard !selfCancelledLinks.consumeDisconnect(peripheral.identifier) else { return }
+        guard peripheral.identifier == self.peripheral?.identifier else { return }
+        if connectingFromConnectedCheck {
+            failedConnectedCheckIDs.insert(peripheral.identifier)
+        }
         guard !isIdlePaused else {
             resetConnection(rescan: false)
             return
@@ -724,6 +775,7 @@ extension BikeBleBridge: CBCentralManagerDelegate {
 extension BikeBleBridge: CBPeripheralDelegate {
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         guard peripheral === self.peripheral, error == nil, let services = peripheral.services else { return }
+        let hasHrInput = services.contains { $0.uuid == Self.hrInputServiceUUID }
         for service in services {
             switch service.uuid {
             case Self.ftmsServiceUUID:
@@ -733,6 +785,8 @@ extension BikeBleBridge: CBPeripheralDelegate {
             case Self.hrInputServiceUUID:
                 savedBikeIsGrupetto = true
                 peripheral.discoverCharacteristics([Self.hrInputWriteUUID, Self.rideLifecycleUUID], for: service)
+            case Self.deviceInfoServiceUUID where hasHrInput && savedBikeGrupettoID == nil:
+                peripheral.discoverCharacteristics([Self.serialNumberStringUUID], for: service)
             default:
                 break
             }
@@ -760,6 +814,10 @@ extension BikeBleBridge: CBPeripheralDelegate {
                     expectingInitialLifecycleRead = true
                     peripheral.readValue(for: char)
                 }
+            case Self.serialNumberStringUUID:
+                if savedBikeGrupettoID == nil, char.properties.contains(.read) {
+                    peripheral.readValue(for: char)
+                }
             default:
                 break
             }
@@ -774,11 +832,15 @@ extension BikeBleBridge: CBPeripheralDelegate {
         hrWriteCharacteristic = nil
         rideLifecycleCharacteristic = nil
         expectingInitialLifecycleRead = false
-        peripheral.discoverServices([
+        var serviceUUIDs = [
             Self.ftmsServiceUUID,
             Self.cyclingPowerServiceUUID,
             Self.hrInputServiceUUID
-        ])
+        ]
+        if savedBikeGrupettoID == nil {
+            serviceUUIDs.append(Self.deviceInfoServiceUUID)
+        }
+        peripheral.discoverServices(serviceUUIDs)
     }
 
     /// Idle connection confirmation. Mid-ride, WorkoutManager plays the recovery cue instead, and
@@ -813,6 +875,17 @@ extension BikeBleBridge: CBPeripheralDelegate {
             expectingInitialLifecycleRead = false
             latestLifecycleEvent = lifecycleEvent
             onRideLifecycle?(lifecycleEvent, isInitial)
+        } else if characteristic.uuid == Self.serialNumberStringUUID {
+            if savedBikeGrupettoID == nil,
+               savedBikeIsGrupetto,
+               let raw = String(data: data, encoding: .utf8),
+               let grupettoID = BikeIdentity.grupettoID(fromDeviceInfoSerial: raw) {
+                updateSavedBikeMetadata(
+                    id: peripheral.identifier,
+                    name: bikeName ?? savedBikeName ?? "Grupetto",
+                    grupettoID: grupettoID
+                )
+            }
         }
     }
 
